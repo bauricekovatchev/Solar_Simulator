@@ -12,7 +12,7 @@
 # SUPPORTING MODELS: standard published models that supply the engine's two inputs and use its output.
 #   Block 5  Sun position
 #   Block 6  Light reaching the cell   -> G_eff, the engine's first input
-#   Block 7  Cell temperature          -> T_cell, the engine's second input
+#   Block 7  Cell temperature          -> T_cell, the engine's second input   (RK4 on the heat-balance ODE)
 #   Block 8  Study: runs every hour, scales one cell up to the array, totals the energy
 #
 # Entry point used by the web app: run_study(study, weather) -> results   (formats in docs/ENGINE_API.md)
@@ -371,10 +371,10 @@ def light_on_cell(ghi, dni, dhi, zenith, azimuth, t_local, array):
 
 
 # =====================================================================================================
-# Block 7  Cell temperature  (supporting model)
+# Block 7  Cell temperature  (supporting model, with an RK4 solution of the heat-balance ODE)
 # This section finds the cell temperature each hour, the engine's second input,
-# by the PVsyst/Faiman steady-state heat balance: absorbed light that is not turned into electricity heats the cell
-# until the heat it loses to the air matches what comes in.
+# by solving the panel's heat balance  C dT/dt = absorbed heat - U (T - T_air)  with fourth-order Runge-Kutta,
+# so the panel warms and cools gradually (thermal lag) instead of jumping to its steady temperature.
 # =====================================================================================================
 
 MOUNTING_U = {                       # heat-loss coefficients (PVsyst defaults): Uc (W/m^2/K), Uv (W/m^2/K per m/s)
@@ -382,12 +382,47 @@ MOUNTING_U = {                       # heat-loss coefficients (PVsyst defaults):
   "semi_integrated": (20.0, 0.0),    # partly enclosed behind
   "integrated": (15.0, 0.0),         # built into a roof: cools worst
 }                                    # Uv = 0 in these defaults, so wind speed does not change the temperature
+C_PANEL = 9.5e3             # heat capacity per m^2 of panel (J/m^2/K), assumed: ~11 kg/m^2 at ~850 J/kg/K, typical glass panel
+ODE_STEP_S = 300.0          # RK4 time step (s): 5 minutes, close to the panel's ~5.5-minute response time
 
-# Role: the engine's second input. How hot is the cell, given the light on it and the air around it?
+# Role: the temperature the panel settles at. Where does heat lost to the air balance the heat coming in?
 def cell_temperature(poa, t_air, wind_speed, efficiency_stc, mounting, absorptance=0.9):
   Uc, Uv = MOUNTING_U.get(mounting, MOUNTING_U["free_standing"])
   heat_in = absorptance*poa*(1 - efficiency_stc)          # absorbed light minus the share turned into electricity (W/m^2)
   return t_air + heat_in/(Uc + Uv*wind_speed)             # temperature at which heat lost to the air equals heat in
+
+# Role: the engine's second input. How hot is the cell each hour, given that it takes time to warm and cool?
+def cell_temperature_ode(poa, t_air, wind_speed, efficiency_stc, mounting, dt_h, absorptance=0.9):
+  # Hourly inputs as plain lists (fast in a step-by-step loop)
+  Uc, Uv = MOUNTING_U.get(mounting, MOUNTING_U["free_standing"])
+  heat = (absorptance*np.asarray(poa, float)*(1 - efficiency_stc)).tolist()     # heat coming in (W/m^2)
+  loss = (Uc + Uv*np.asarray(wind_speed, float)).tolist()                        # heat-loss coefficient (W/m^2/K)
+  air = np.asarray(t_air, float).tolist()                                        # air temperature (°C)
+
+  # RK4 steps per weather interval, and their length in seconds
+  n_sub = max(1, int(round(dt_h*3600/ODE_STEP_S)))
+  step = dt_h*3600/n_sub
+
+  # Start settled at the first hour's steady temperature, then step through each interval
+  T = [air[0] + heat[0]/loss[0]]
+  for i in range(len(heat) - 1):
+    # Heating rate (K/s) at fraction x of the way through this interval, inputs interpolated between the two hours
+    def rate(Tc, x):
+      q = heat[i] + x*(heat[i + 1] - heat[i])
+      u = loss[i] + x*(loss[i + 1] - loss[i])
+      ta = air[i] + x*(air[i + 1] - air[i])
+      return (q - u*(Tc - ta))/C_PANEL
+
+    Tc = T[-1]
+    for k in range(n_sub):
+      x0, xm, x1 = k/n_sub, (k + 0.5)/n_sub, (k + 1)/n_sub                     # start, middle and end of this step
+      k1 = rate(Tc, x0)                                                          # slope at the start
+      k2 = rate(Tc + step/2*k1, xm)                                              # slope at the middle, using k1
+      k3 = rate(Tc + step/2*k2, xm)                                              # slope at the middle, using k2
+      k4 = rate(Tc + step*k3, x1)                                                # slope at the end, using k3
+      Tc += step/6*(k1 + 2*k2 + 2*k3 + k4)                                       # weighted average of the four slopes
+    T.append(Tc)
+  return np.array(T)
 
 
 # =====================================================================================================
@@ -439,21 +474,25 @@ def run_study(study, weather):
   lat, lon = float(study["location"]["latitude"]), float(study["location"]["longitude"])
   warnings = []
 
-  # --- Weather for the hours in the study window ---
+  # --- Hours in the study window, plus a one-day lead-in so the temperature ODE starts from a settled state ---
   mask = _select_hours(weather["time_local"], timing)
   if not mask.any():
     raise ValueError("The chosen study window contains no weather data.")
-  t_local = weather["time_local"][mask]
-  ghi, dni, dhi = (np.maximum(weather[k][mask], 0) for k in ("ghi", "dni", "dhi"))    # negative readings set to 0
-  t_air, wind = weather["t_air"][mask], weather["wind_speed"][mask]
   steps = np.diff(weather["time_local"]).astype("timedelta64[m]").astype(float)
   dt_h = float(np.median(steps))/60 if steps.size else 1.0                             # time step (hours)
+  hours = np.flatnonzero(mask)
+  span = slice(max(hours[0] - int(round(24/dt_h)), 0), hours[-1] + 1)                # lead-in day + window
+  keep = mask[span]                                                                    # which hours of the span are the window
+
+  # --- Weather over the span ---
+  t_local = weather["time_local"][span]
+  ghi, dni, dhi = (np.maximum(weather[k][span], 0) for k in ("ghi", "dni", "dhi"))    # negative readings set to 0
+  t_air, wind = weather["t_air"][span], weather["wind_speed"][span]
 
   # --- Light reaching the cell each hour (Blocks 5 and 6) ---
   t_utc = t_local - np.timedelta64(int(round(weather["utc_offset"]*60)), "m")        # NSRDB times are local standard time
   zenith, azimuth = sun_position(t_utc, lat, lon)
   light = light_on_cell(ghi, dni, dhi, zenith, azimuth, t_local, array)
-  poa, g_eff = light["poa"], light["g_eff"]
 
   # --- The cell's parameters from its datasheet (Block 1), and the cell at STC ---
   params = fit_single_diode(cell)
@@ -466,8 +505,14 @@ def run_study(study, weather):
   area_cell = cell["area_cm2"]*1e-4                                   # one cell's area (m^2)
   eff_stc = float(stc["Pmp"][0]/(G_REF*area_cell))                    # cell efficiency at STC
 
-  # --- Cell temperature (Block 7) and one cell's max power point every hour (Blocks 2 to 4) ---
-  t_cell = cell_temperature(poa, t_air, wind, eff_stc, array["mounting"])
+  # --- Cell temperature over the span (Block 7), then keep only the hours in the study window ---
+  t_cell = cell_temperature_ode(light["poa"], t_air, wind, eff_stc, array["mounting"], dt_h)
+  t_local, ghi, dni, dhi, t_air, wind, zenith, azimuth, t_cell = (
+    x[keep] for x in (t_local, ghi, dni, dhi, t_air, wind, zenith, azimuth, t_cell))
+  light = {k: v[keep] for k, v in light.items()}
+  poa, g_eff = light["poa"], light["g_eff"]
+
+  # --- One cell's max power point every hour (Blocks 2 to 4) ---
   op = cell_operating_point(params, g_eff, t_cell)
   op25 = cell_operating_point(params, g_eff, np.full_like(g_eff, 25.0))   # same hours with the cell held at 25 °C, to size the heat loss
 
@@ -572,7 +617,7 @@ def run_study(study, weather):
   def series(x):                                                      # hourly array -> JSON list, gaps as null
     return [None if not np.isfinite(v) else round(float(v), 4) for v in x]
   results = {
-    "engine": "PVDsyst engine 1.1 (De Soto single-diode solved by Newton's method, NOAA sun position, "
+    "engine": "PVDsyst engine 1.2 (De Soto single-diode solved by Newton's method, RK4 cell temperature, NOAA sun position, "
               "Perez/Hay-Davies/isotropic sky)",
     "warnings": warnings,
     "location": {"latitude": lat, "longitude": lon, "elevation_m": weather["elevation"],
