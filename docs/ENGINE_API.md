@@ -82,9 +82,9 @@ Non-finite numbers are sent as `null`.
 | Ground reflection | isotropic, albedo × GHI × (1 − cos β)/2 | |
 | Angle losses | ASHRAE IAM, b0 = 0.05 by default; diffuse at Brandemuehl–Beckman effective angles | Duffie & Beckman |
 | Soiling | constant fraction | |
-| Cell temperature | PVsyst/Faiman: T_c = T_a + α G (1 − η)/(U_c + U_v v), α = 0.9 | PVsyst documentation |
+| Cell temperature | Heat-balance ODE C dT/dt = α G (1 − η) − (U_c + U_v v)(T − T_a), α = 0.9, solved with RK4 (5-minute steps, weather interpolated between hours, one-day lead-in); its steady state is the PVsyst/Faiman formula. C = 9.5 kJ/m²K is an assumed typical value | PVsyst documentation (U values) |
 | Cell I–V | De Soto 5-parameter single diode, fitted to Isc, Voc, Impp, Vmpp, α Isc, β Voc | De Soto, Klein & Beckman, *Solar Energy* 80 (2006) |
-| Operating point | explicit Lambert-W (Wright-ω) I(V); golden-section MPP search | Jain & Kapoor (2004) |
+| Operating point | Newton's method for I(V) and Voc (checked against the exact Lambert-W solution); golden-section MPP search | Jain & Kapoor (2004) for the Lambert-W check |
 | Array | identical cells, N_s in series × N_p in parallel; mismatch and wiring as fractions | |
 | Inverter | constant efficiency, no clipping | |
 

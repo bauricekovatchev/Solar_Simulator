@@ -7,11 +7,11 @@
 #   Check 1  Datasheet fit           nonlinear least squares   vs the datasheet, plus one value the fit never sees
 #   Check 2  Current and Voc         Newton's method           vs the exact Lambert W solution
 #   Check 3  Maximum power point     golden-section search     vs the peak condition dP/dV = 0
-#   Check 4  Cell temperature        RK4 on the heat ODE       vs the steady state and the exact exponential response
+#   Check 4  Cell temperature        RK4 on the heat ODE       vs the steady state and the exact solution for rising sunlight
 #   Check 5  Photocurrent ceiling    numerical integration     vs each library cell's measured Isc
 #
-# Checks 4 and 5 test methods that are NOT in the website's hourly simulation: the website uses the steady-state
-# temperature formula and scales photocurrent with irradiance. They show what those simplifications leave out.
+# Check 5 tests a calculation that is NOT in the website's hourly simulation, which scales photocurrent with irradiance
+# (a fixed AM1.5G spectral shape). It shows the physical ceiling that scaling sits under.
 
 import json, sys
 from pathlib import Path
@@ -143,75 +143,54 @@ def check_mpp():
 
 
 # =====================================================================================================
-# Check 4  Cell temperature  (RK4 on the heat-balance ODE, compared with Block 7)
-# This section solves C dT/dt = absorbed heat - U (T - T_air) with fourth-order Runge-Kutta,
-# and checks it against the steady state (Block 7's formula) and the exact exponential response to a step in sunlight.
+# Check 4  Cell temperature  (Block 7, RK4 on the heat-balance ODE)
+# This section tests the engine's RK4 solution of  C dT/dt = absorbed heat - U (T - T_air)
+# against two independent answers: the steady-state formula, and the exact solution when sunlight rises steadily.
 # =====================================================================================================
-
-C_PANEL = 9.5e3             # heat capacity per m^2 of panel (J/m^2/K): assumed ~11 kg/m^2 at ~850 J/kg/K, typical glass panel
-U_FREE = eng.MOUNTING_U["free_standing"][0]                        # heat-loss coefficient (W/m^2/K), Block 7's value
-ABSORPTANCE = 0.9
-
-# Role: the physics of the ODE. How fast is the cell warming or cooling right now (K/s)?
-def heating_rate(T, poa, t_air, eff):
-  return (ABSORPTANCE*poa*(1 - eff) - U_FREE*(T - t_air))/C_PANEL
-
-# Role: one RK4 step. What is the temperature dt seconds later?
-def rk4_step(T, dt, poa, t_air, eff):
-  k1 = heating_rate(T, poa(0.0), t_air, eff)
-  k2 = heating_rate(T + dt/2*k1, poa(dt/2), t_air, eff)
-  k3 = heating_rate(T + dt/2*k2, poa(dt/2), t_air, eff)
-  k4 = heating_rate(T + dt*k3, poa(dt), t_air, eff)
-  return T + dt/6*(k1 + 2*k2 + 2*k3 + k4)
-
-# Role: one Euler step, the simplest method, for comparison with RK4.
-def euler_step(T, dt, poa, t_air, eff):
-  return T + dt*heating_rate(T, poa(0.0), t_air, eff)
-
-# Role: a full run. What is the temperature at time t_end, starting from T0?
-def integrate(step, T0, t_end, dt, poa_of_t, t_air, eff):
-  T, t = T0, 0.0
-  while t < t_end - 1e-9:
-    T = step(T, dt, lambda s: poa_of_t(t + s), t_air, eff)
-    t += dt
-  return T
 
 def check_thermal():
   heading("Check 4  Cell temperature (RK4 on the heat-balance ODE)")
   params = eng.fit_single_diode(CELLS[0])
   eff = eng.cell_operating_point(params, [1000.0], [25.0])["Pmp"][0]/(1000.0*CELLS[0]["area_cm2"]*1e-4)
-  tau = C_PANEL/U_FREE
-  print(f"Assumed heat capacity {C_PANEL:.0f} J/m^2/K, U = {U_FREE} W/m^2/K  ->  thermal time constant tau = {tau/60:.1f} min")
+  U = eng.MOUNTING_U["free_standing"][0]
+  tau = eng.C_PANEL/U
+  print(f"Heat capacity {eng.C_PANEL:.0f} J/m^2/K (assumed), U = {U} W/m^2/K  ->  thermal time constant tau = {tau/60:.1f} min")
 
-  # (a) Constant sunlight: the ODE must settle at Block 7's steady-state temperature
-  poa, t_air = 800.0, 20.0
-  T_end = integrate(rk4_step, t_air, 3*3600, 10.0, lambda t: poa, t_air, eff)
-  T_ss = eng.cell_temperature(poa, t_air, 1.0, eff, "free_standing")
-  print(f"\n(a) 800 W/m^2, 20 °C air, after 3 h: ODE {T_end:.6f} °C   Block 7 steady state {T_ss:.6f} °C")
+  # (a) Sunlight on from the second hour onward: after a few hours the ODE must sit at the steady-state temperature
+  poa = np.array([0.0, 800.0, 800.0, 800.0, 800.0])
+  air, wind = np.full(5, 20.0), np.full(5, 1.0)
+  T_ode = eng.cell_temperature_ode(poa, air, wind, eff, "free_standing", 1.0)[-1]
+  T_ss = eng.cell_temperature(800.0, 20.0, 1.0, eff, "free_standing")
+  print(f"\n(a) 800 W/m^2, 20 °C air, 3 h after the light settles: ODE {T_ode:.6f} °C   steady state {T_ss:.6f} °C")
 
-  # (b) Sunlight switched on at t = 0: exact solution T(t) = T_ss + (T0 - T_ss) exp(-t/tau)
-  t_end = 600.0
-  exact = T_ss + (t_air - T_ss)*np.exp(-t_end/tau)
-  print(f"\n(b) Error at t = 10 min after sunlight switches on (exact T = {exact:.6f} °C):")
-  print(f"    {'time step':>10s} {'Euler error':>12s} {'RK4 error':>12s}")
+  # (b) Sunlight rising steadily from 0 to 1000 W/m^2 over one hour. Exact solution for a linear rise at rate r:
+  #     T(t) = T_ss(t) - r tau/U + (r tau/U) exp(-t/tau),   where T_ss(t) is the steady temperature at time t
+  Q = 0.9*1000.0*(1 - eff)                                         # heat coming in at the end of the hour (W/m^2)
+  r = Q/3600                                                       # how fast the heat input rises (W/m^2/s)
+  exact = 20.0 + Q/U - r*tau/U + r*tau/U*np.exp(-3600/tau)
+  print(f"\n(b) Temperature after a one-hour rise from 0 to 1000 W/m^2 (exact {exact:.6f} °C):")
+  saved = eng.ODE_STEP_S
   prev = None
-  for dt in (300.0, 150.0, 75.0, 37.5):
-    e_eu = abs(integrate(euler_step, t_air, t_end, dt, lambda t: poa, t_air, eff) - exact)
-    e_rk = abs(integrate(rk4_step, t_air, t_end, dt, lambda t: poa, t_air, eff) - exact)
-    ratio = "" if prev is None else f"   halving dt cut the error by: Euler x{prev[0]/e_eu:.1f}, RK4 x{prev[1]/e_rk:.1f}"
-    print(f"    {dt:8.1f} s {e_eu:12.2e} {e_rk:12.2e}{ratio}")
-    prev = (e_eu, e_rk)
-  print("    Euler's error halves when dt halves (first order); RK4's falls by a factor approaching 16 (fourth order).")
+  for step in (900.0, 450.0, 225.0, 112.5, 56.25):
+    eng.ODE_STEP_S = step                                          # run the engine's ODE at this RK4 step
+    T = eng.cell_temperature_ode(np.array([0.0, 1000.0]), np.full(2, 20.0), np.full(2, 1.0), eff, "free_standing", 1.0)[-1]
+    err = abs(T - exact)
+    if step > 2*tau:
+      note = "   (2.7 tau: near RK4's stability limit of ~2.8 tau, so not used in the trend)"
+    else:
+      note = "" if prev is None else f"   halving the step cut the error by x{prev/err:.1f}"
+    print(f"    RK4 step {step:6.1f} s: error {err:.2e} °C{note}")
+    prev = err if step <= 2*tau else None
+  eng.ODE_STEP_S = saved
+  print(f"    Below the stability limit the error falls by a factor approaching 16 per halving: fourth-order convergence.\n"
+        f"    The engine uses {eng.ODE_STEP_S:.0f} s steps (0.9 tau for open-rack panels, 0.5 tau for roof-integrated ones).")
 
-  # (c) What the steady-state formula leaves out: a day with clouds passing every 10 minutes
-  minutes = np.arange(0, 12*60)                                    # 06:00 to 18:00, one-minute steps
-  clear = 1000*np.sin(np.pi*minutes/(12*60))                       # clear-sky sunlight on the panel (W/m^2)
-  cloudy = np.where((minutes//10) % 2 == 1, 0.3, 1.0)              # alternating 10-minute clear and cloudy spells
-  poa_day = clear*cloudy
-  T_ode = np.empty(len(minutes)); T_ode[0] = t_air
-  for i in range(1, len(minutes)):
-    T_ode[i] = rk4_step(T_ode[i - 1], 60.0, lambda s: poa_day[i - 1], t_air, eff)
-  T_steady = eng.cell_temperature(poa_day, t_air, 1.0, eff, "free_standing")
+  # (c) What the steady-state formula leaves out: a day of one-minute data with clouds passing every 10 minutes
+  minutes = np.arange(0, 12*60)                                    # 06:00 to 18:00
+  poa_day = 1000*np.sin(np.pi*minutes/(12*60))*np.where((minutes//10) % 2 == 1, 0.3, 1.0)
+  air, wind = np.full(len(minutes), 20.0), np.full(len(minutes), 1.0)
+  T_ode = eng.cell_temperature_ode(poa_day, air, wind, eff, "free_standing", 1/60)
+  T_steady = eng.cell_temperature(poa_day, air, wind, eff, "free_standing")
   E_ode = eng.cell_operating_point(params, poa_day, T_ode)["Pmp"].sum()/60
   E_steady = eng.cell_operating_point(params, poa_day, T_steady)["Pmp"].sum()/60
   print(f"\n(c) Synthetic day, clouds every 10 min (one cell): peak temperature ODE {T_ode.max():.1f} °C vs steady "

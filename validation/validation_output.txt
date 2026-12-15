@@ -56,20 +56,21 @@ cannot tell which side is higher. The power lost to that is ~1e-16, far below an
 ====================================================================================================
 Check 4  Cell temperature (RK4 on the heat-balance ODE)
 ====================================================================================================
-Assumed heat capacity 9500 J/m^2/K, U = 29.0 W/m^2/K  ->  thermal time constant tau = 5.5 min
+Heat capacity 9500 J/m^2/K (assumed), U = 29.0 W/m^2/K  ->  thermal time constant tau = 5.5 min
 
-(a) 800 W/m^2, 20 °C air, after 3 h: ODE 39.190319 °C   Block 7 steady state 39.190319 °C
+(a) 800 W/m^2, 20 °C air, 3 h after the light settles: ODE 39.190319 °C   steady state 39.190319 °C
 
-(b) Error at t = 10 min after sunlight switches on (exact T = 36.116789 °C):
-     time step  Euler error    RK4 error
-       300.0 s     2.94e+00     7.18e-02
-       150.0 s     1.42e+00     3.03e-03   halving dt cut the error by: Euler x2.1, RK4 x23.7
-        75.0 s     6.76e-01     1.56e-04   halving dt cut the error by: Euler x2.1, RK4 x19.4
-        37.5 s     3.30e-01     8.86e-06   halving dt cut the error by: Euler x2.0, RK4 x17.6
-    Euler's error halves when dt halves (first order); RK4's falls by a factor approaching 16 (fourth order).
+(b) Temperature after a one-hour rise from 0 to 1000 W/m^2 (exact 41.805129 °C):
+    RK4 step  900.0 s: error 1.74e+00 °C   (2.7 tau: near RK4's stability limit of ~2.8 tau, so not used in the trend)
+    RK4 step  450.0 s: error 6.13e-05 °C
+    RK4 step  225.0 s: error 1.36e-06 °C   halving the step cut the error by x45.1
+    RK4 step  112.5 s: error 6.26e-08 °C   halving the step cut the error by x21.7
+    RK4 step   56.2 s: error 3.39e-09 °C   halving the step cut the error by x18.5
+    Below the stability limit the error falls by a factor approaching 16 per halving: fourth-order convergence.
+    The engine uses 300 s steps (0.9 tau for open-rack panels, 0.5 tau for roof-integrated ones).
 
-(c) Synthetic day, clouds every 10 min (one cell): peak temperature ODE 41.7 °C vs steady 44.0 °C;
-    day energy ODE 16.578 Wh vs steady 16.415 Wh (+0.99 %)
+(c) Synthetic day, clouds every 10 min (one cell): peak temperature ODE 41.4 °C vs steady 44.0 °C;
+    day energy ODE 16.564 Wh vs steady 16.415 Wh (+0.91 %)
     Thermal lag smooths the temperature; the steady-state formula overshoots in sun and undershoots in shade.
 
 ====================================================================================================
