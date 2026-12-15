@@ -29,15 +29,28 @@ const PVDMap = (() => {
   // Muted "atlas" colours, assigned by state id so neighbours usually differ
   const FILLS = ["#e9d9a6", "#cfe0b4", "#f0c9a8", "#d7c8e3", "#bfe0dc", "#f3e0b9"];
 
+  // State capitals of the lower 48 (name, lat, lon)
   const CITIES = [
-    ["Providence, RI", 41.824, -71.413], ["Boston, MA", 42.360, -71.059], ["New York, NY", 40.713, -74.006],
-    ["Philadelphia, PA", 39.953, -75.165], ["Washington, DC", 38.907, -77.037], ["Atlanta, GA", 33.749, -84.388],
-    ["Miami, FL", 25.762, -80.192], ["Chicago, IL", 41.878, -87.630], ["Minneapolis, MN", 44.978, -93.265],
-    ["Houston, TX", 29.760, -95.370], ["Austin, TX", 30.267, -97.743], ["Denver, CO", 39.739, -104.990],
-    ["Albuquerque, NM", 35.084, -106.650], ["Phoenix, AZ", 33.448, -112.074], ["Las Vegas, NV", 36.170, -115.140],
-    ["Salt Lake City, UT", 40.761, -111.891], ["Los Angeles, CA", 34.052, -118.244], ["San Francisco, CA", 37.775, -122.419],
-    ["Seattle, WA", 47.606, -122.332], ["Portland, OR", 45.515, -122.679],
+    ["Montgomery, AL", 32.377, -86.300], ["Phoenix, AZ", 33.448, -112.074], ["Little Rock, AR", 34.746, -92.289],
+    ["Sacramento, CA", 38.576, -121.494], ["Denver, CO", 39.739, -104.990], ["Hartford, CT", 41.764, -72.682],
+    ["Dover, DE", 39.158, -75.524], ["Tallahassee, FL", 30.438, -84.281], ["Atlanta, GA", 33.749, -84.388],
+    ["Boise, ID", 43.615, -116.202], ["Springfield, IL", 39.798, -89.654], ["Indianapolis, IN", 39.768, -86.158],
+    ["Des Moines, IA", 41.587, -93.625], ["Topeka, KS", 39.048, -95.678], ["Frankfort, KY", 38.200, -84.873],
+    ["Baton Rouge, LA", 30.451, -91.187], ["Augusta, ME", 44.311, -69.780], ["Annapolis, MD", 38.978, -76.492],
+    ["Boston, MA", 42.360, -71.058], ["Lansing, MI", 42.733, -84.556], ["Saint Paul, MN", 44.954, -93.090],
+    ["Jackson, MS", 32.299, -90.185], ["Jefferson City, MO", 38.577, -92.173], ["Helena, MT", 46.589, -112.039],
+    ["Lincoln, NE", 40.814, -96.703], ["Carson City, NV", 39.164, -119.767], ["Concord, NH", 43.208, -71.538],
+    ["Trenton, NJ", 40.221, -74.756], ["Santa Fe, NM", 35.687, -105.938], ["Albany, NY", 42.653, -73.757],
+    ["Raleigh, NC", 35.780, -78.639], ["Bismarck, ND", 46.808, -100.784], ["Columbus, OH", 39.961, -82.999],
+    ["Oklahoma City, OK", 35.468, -97.516], ["Salem, OR", 44.943, -123.035], ["Harrisburg, PA", 40.264, -76.884],
+    ["Providence, RI", 41.824, -71.413], ["Columbia, SC", 34.000, -81.035], ["Pierre, SD", 44.368, -100.351],
+    ["Nashville, TN", 36.163, -86.781], ["Austin, TX", 30.267, -97.743], ["Salt Lake City, UT", 40.761, -111.891],
+    ["Montpelier, VT", 44.260, -72.576], ["Richmond, VA", 37.541, -77.436], ["Olympia, WA", 47.038, -122.900],
+    ["Charleston, WV", 38.350, -81.633], ["Madison, WI", 43.073, -89.401], ["Cheyenne, WY", 41.140, -104.820],
   ];
+
+  // Rough lower-48 bounds (the map and the NSRDB request both assume the contiguous US)
+  function inLower48(lat, lon) { return lat >= 24.3 && lat <= 49.5 && lon >= -125.0 && lon <= -66.8; }
 
   function build(container, onPick, onHover) {
     const svgNS = "http://www.w3.org/2000/svg";
@@ -87,15 +100,13 @@ const PVDMap = (() => {
       const pt = svg.createSVGPoint(); pt.x = evt.clientX; pt.y = evt.clientY;
       return pt.matrixTransform(svg.getScreenCTM().inverse());
     }
-    svg.addEventListener("click", evt => { const p = toSvg(evt); const [lon, lat] = unproject(p.x, p.y); onPick(lat, lon); });
+    svg.addEventListener("click", evt => {
+      if (!evt.target.classList || !evt.target.classList.contains("state")) return;   // ignore clicks on water / Canada / Mexico
+      const p = toSvg(evt); const [lon, lat] = unproject(p.x, p.y); onPick(lat, lon);
+    });
     svg.addEventListener("mousemove", evt => { const p = toSvg(evt); const [lon, lat] = unproject(p.x, p.y); onHover && onHover(lat, lon); });
 
     container.appendChild(svg);
-    const legend = document.createElement("div");
-    legend.className = "map-legend";
-    legend.textContent = "Albers equal-area · lower 48 · click to place the array";
-    container.appendChild(legend);
-
     return {
       setMarker(lat, lon, label) {
         const [x, y] = project(lon, lat);
@@ -111,5 +122,5 @@ const PVDMap = (() => {
     };
   }
 
-  return { build, project, unproject, CITIES };
+  return { build, project, unproject, CITIES, inLower48 };
 })();

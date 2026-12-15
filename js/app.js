@@ -18,6 +18,7 @@ const App = (() => {
   const TECH_COLORS = { "IBC": "#2b2b2b", "TOPCon": "#1d3557", "PERC": "#3a6ea5", "Multi": "#5f8fb4", "HJT": "#167a7a" };
 
   const STEPS = [
+    { key: "project", label: "Project", render: renderProject, check: checkProject },
     { key: "location", label: "Location", render: renderLocation, check: checkLocation },
     { key: "weather", label: "Weather Data", render: renderWeather, check: checkWeather },
     { key: "timing", label: "Study Time", render: renderTiming, check: checkTiming },
@@ -25,6 +26,8 @@ const App = (() => {
     { key: "array", label: "Arrangement", render: renderArray, check: checkArray },
     { key: "run", label: "Run & Report", render: renderRun, check: checkRun },
   ];
+  const stepIndex = key => STEPS.findIndex(s => s.key === key);
+  const RUN_STEP = stepIndex("run"), WEATHER_STEP = stepIndex("weather"), CELL_STEP = stepIndex("cell");
 
   // ---------------------------------------------------------------------------------------------
   // Small helpers
@@ -60,7 +63,7 @@ const App = (() => {
       cell: CELLS[0] ? deepCopy(CELLS[0]) : null,
       array: { cells_series: 60, strings_parallel: 1, tilt: 30, azimuth: 180, albedo: 0.2, mounting: "free_standing",
                sky_model: "perez", iam_b0: 0.05, soiling_pct: 2, mismatch_pct: 1, wiring_pct: 1.5, inverter_eff_pct: 96 },
-      lastRun: null, step: 0,
+      lastRun: null, step: 0, stepVersion: 2,
     };
     return Object.assign(p, overrides);
   }
@@ -95,10 +98,13 @@ const App = (() => {
   // ---------------------------------------------------------------------------------------------
   // Checks (traffic lights): returns [state, message]   state: "green" | "amber" | "red" | "grey"
   // ---------------------------------------------------------------------------------------------
+  function checkProject(p) {
+    return (p.name || "").trim() ? ["green", ""] : ["red", "Give the project a name."];
+  }
   function checkLocation(p) {
     const { latitude: la, longitude: lo } = p.location;
-    if (!isFinite(la) || !isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) return ["red", "Coordinates are not valid."];
-    if (lo > -20 || la < -60 || la > 60) return ["amber", "Outside NSRDB coverage (the Americas); use an uploaded file."];
+    if (!isFinite(la) || !isFinite(lo)) return ["red", "Coordinates are not valid."];
+    if (!PVDMap.inLower48(la, lo)) return ["red", "Outside the lower 48 states."];
     return ["green", ""];
   }
   function checkWeather(p) {
@@ -175,7 +181,7 @@ const App = (() => {
     const footer = document.createElement("div");
     footer.className = "nb-footer";
     footer.innerHTML = `<button class="btn" ${step === 0 ? "disabled" : ""} id="nb-back">« Back</button>
-      <span class="hint">Step ${step + 1} of ${STEPS.length} · changes are saved automatically in this browser</span>
+      <span class="hint">Step ${step + 1} of ${STEPS.length}</span>
       ${step < STEPS.length - 1 ? `<button class="btn btn-gold" id="nb-next">Next »</button>` : `<span></span>`}`;
     nb.appendChild(footer);
     $("#nb-back").onclick = () => goto(step - 1);
@@ -188,6 +194,7 @@ const App = (() => {
     project = p;
     lastResult = null;
     showScreen("project");
+    if (p.stepVersion !== 2) { p.step = (p.step || 0) + 1; p.stepVersion = 2; }   // projects saved before the Project step existed
     step = p.step || 0;
     goto(step);
     status(`Opened "${p.name}"`);
@@ -195,7 +202,7 @@ const App = (() => {
     const stored = await PVDStore.blobs.get("result:" + p.id);
     if (stored && project === p) {
       lastResult = { results: stored.results, pdfBytes: stored.pdf, pdfUrl: URL.createObjectURL(new Blob([stored.pdf], { type: "application/pdf" })) };
-      if (step === 5) goto(5);
+      if (step === RUN_STEP) goto(RUN_STEP);
     }
   }
 
@@ -272,13 +279,26 @@ const App = (() => {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Step 1: Location
+  // Step: Project name
+  // ---------------------------------------------------------------------------------------------
+  function renderProject(nb) {
+    nb.insertAdjacentHTML("beforeend", `
+      <div class="nb-title">Project</div>
+      ${nbCell(`<fieldset style="max-width:520px"><legend>Project name</legend>
+        <input type="text" id="p-name" style="width:100%;font-size:14px;height:28px" value="${esc(project.name)}"></fieldset>`)}`);
+    const inp = $("#p-name");
+    inp.focus(); inp.select();
+    inp.oninput = () => { project.name = inp.value; save(); };
+    inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); goto(step + 1); } };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Step: Location
   // ---------------------------------------------------------------------------------------------
   function renderLocation(nb) {
     const L = project.location;
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Location</div>
-      <div class="nb-subtitle">Where is the array? Click the map, pick a city, or type coordinates.</div>
       ${nbCell(`<div class="map-row">
         <div class="map-box" id="map"></div>
         <div>
@@ -286,30 +306,28 @@ const App = (() => {
             <label class="row"><span>Name</span></label><input type="text" id="loc-name" style="width:100%" value="${esc(L.name)}">
             <label class="row" style="margin-top:8px"><span style="min-width:70px">Latitude</span><input type="number" id="loc-lat" step="0.0001" style="width:110px" value="${L.latitude}"><span class="unit">° N</span></label>
             <label class="row"><span style="min-width:70px">Longitude</span><input type="number" id="loc-lon" step="0.0001" style="width:110px" value="${L.longitude}"><span class="unit">° E</span></label>
-            <div class="hint">West longitudes are negative (Providence is −71.41).</div>
           </fieldset>
-          <fieldset><legend>Quick pick</legend>
-            <select id="loc-city" style="width:100%"><option value="">— city —</option>${PVDMap.CITIES.map((c, i) => `<option value="${i}">${c[0]}</option>`).join("")}</select>
+          <fieldset><legend>Pick City</legend>
+            <select id="loc-city" style="width:100%"><option value="">— state capital —</option>${PVDMap.CITIES.map((c, i) => `<option value="${i}">${c[0]}</option>`).join("")}</select>
           </fieldset>
           <div class="readout" id="loc-readout"></div>
-        </div></div>`)}
-      <div class="nb-text">Weather comes from NREL's National Solar Radiation Database (NSRDB), which covers the Americas on a ~4 km grid.
-      Alaska, Hawaii and other places off the map can be entered as coordinates.</div>`);
+        </div></div>`)}`);
     const lat = $("#loc-lat"), lon = $("#loc-lon"), name = $("#loc-name");
     function apply(la, lo, nm) {
       project.location.latitude = Math.round(la * 10000) / 10000;
       project.location.longitude = Math.round(lo * 10000) / 10000;
       if (nm !== undefined) project.location.name = nm;
       lat.value = project.location.latitude; lon.value = project.location.longitude; name.value = project.location.name;
-      const shown = mapCtl.setMarker(project.location.latitude, project.location.longitude, project.location.name);
+      mapCtl.setMarker(project.location.latitude, project.location.longitude, project.location.name);
       const [st, msg] = checkLocation(project);
-      $("#loc-readout").innerHTML = `<b>LAT</b> ${project.location.latitude.toFixed(4)}°<br><b>LON</b> ${project.location.longitude.toFixed(4)}°<br>` +
-        (shown ? "" : "<b>off the lower-48 map</b><br>") + (msg ? `<span style="color:#ff9b8a">${esc(msg)}</span>` : "NSRDB coverage: yes");
+      $("#loc-readout").innerHTML = `<b>LAT</b> ${project.location.latitude.toFixed(4)}°<br><b>LON</b> ${project.location.longitude.toFixed(4)}°` +
+        (msg ? `<br><span style="color:#ff9b8a">${esc(msg)}</span>` : "");
       save();
     }
     mapCtl = PVDMap.build($("#map"), (la, lo) => apply(la, lo, `Custom point (${la.toFixed(2)}, ${lo.toFixed(2)})`),
       (la, lo) => { $("#sb-coords").textContent = `${la.toFixed(3)}°, ${lo.toFixed(3)}°`; });
     lat.onchange = lon.onchange = () => apply(+lat.value, +lon.value);
+    $("#loc-city").value = String(PVDMap.CITIES.findIndex(c => c[0] === L.name));
     name.onchange = () => { project.location.name = name.value; save(); mapCtl.setMarker(project.location.latitude, project.location.longitude, name.value); };
     $("#loc-city").onchange = e => { const c = PVDMap.CITIES[+e.target.value]; if (c) apply(c[1], c[2], c[0]); };
     apply(L.latitude, L.longitude);
@@ -319,53 +337,25 @@ const App = (() => {
   // Step 2: Weather data (timeframe of the data)
   // ---------------------------------------------------------------------------------------------
   function renderWeather(nb) {
-    const W = project.weather, s = PVDStore.settings.get();
+    const W = project.weather;
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Weather Data</div>
-      <div class="nb-subtitle">Which year of hourly weather should drive the simulation?</div>
       ${nbCell(`<div class="opts">
         <div class="opt${W.dataset === "tmy" ? " on" : ""}" data-ds="tmy"><input type="radio" name="ds" ${W.dataset === "tmy" ? "checked" : ""}>
-          <h4>Typical meteorological year</h4><div class="hint">One "typical" year built from the most representative month of each calendar month (NSRDB PSM v4 TMY). Best for expected yearly yield.</div></div>
+          <h4>Typical meteorological year</h4><div class="opt-desc">One "typical" year built from the most representative month of each calendar month (NSRDB PSM v4 TMY). Best for expected yearly yield.</div></div>
         <div class="opt${W.dataset === "year" ? " on" : ""}" data-ds="year"><input type="radio" name="ds" ${W.dataset === "year" ? "checked" : ""}>
-          <h4>A specific historical year</h4><div class="hint">Real measured-from-satellite weather for one year.</div>
+          <h4>A specific historical year</h4><div class="opt-desc">Real measured-from-satellite weather for one year.</div>
           <div class="opt-body"><select id="w-year">${PVDWeather.YEARS.map(y => `<option${y === W.year ? " selected" : ""}>${y}</option>`).join("")}</select></div></div>
         <div class="opt${W.dataset === "upload" ? " on" : ""}" data-ds="upload"><input type="radio" name="ds" ${W.dataset === "upload" ? "checked" : ""}>
-          <h4>Upload an NSRDB file</h4><div class="hint">A CSV downloaded from the <a href="https://nsrdb.nlr.gov/data-viewer" target="_blank" rel="noopener">NSRDB Viewer</a> (SAM CSV format).</div>
-          <div class="opt-body"><button class="btn" id="w-upload">Choose file…</button> <span class="hint" id="w-upname">${esc(W.uploadName || "no file")}</span></div></div>
-      </div>`)}
-      <div class="nb-section">Data access</div>
-      ${nbCell(`<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
-        <span>${s.relay_url ? `NSRDB via relay <span class="num">${esc(s.relay_url.replace("https://", ""))}</span>`
-          : s.nsrdb_api_key ? `NSRDB direct, key <span class="num">${esc(s.nsrdb_api_key.slice(0, 6))}…</span> (browsers may block this)`
-          : `<span class="warn">No relay or API key set: use Change… or upload a file.</span>`}</span>
-        <button class="btn" id="w-settings">Change…</button>
-        <button class="btn btn-gold" id="w-fetch">Download &amp; preview</button></div>
-        <div class="stats" id="w-stats" style="margin-top:8px">Press "Download &amp; preview" to check the data now (it is also fetched automatically when you run).</div>`)}
-      <div class="nb-text">If the download is blocked by your browser or network, download the CSV from the NSRDB Viewer for the same point and choose "Upload an NSRDB file".</div>`);
+          <h4>Upload an NSRDB file</h4><div class="opt-desc">A CSV downloaded from the <a href="https://nsrdb.nlr.gov/data-viewer" target="_blank" rel="noopener">NSRDB Viewer</a> (SAM CSV format).</div>
+          <div class="opt-body"><button class="btn" id="w-upload">Choose file…</button> <span class="opt-desc" id="w-upname">${esc(W.uploadName || "no file")}</span></div></div>
+      </div>`)}`);
     $$(".opt[data-ds]").forEach(o => o.onclick = e => {
       if (e.target.closest("select,button,a")) return;
       project.weather.dataset = o.dataset.ds; save(); goto(step);
     });
     $("#w-year").onchange = e => { project.weather.year = +e.target.value; project.weather.dataset = "year"; save(); goto(step); };
     $("#w-upload").onclick = () => $("#file-weather").click();
-    $("#w-settings").onclick = () => command("settings");
-    $("#w-fetch").onclick = async () => {
-      const box = $("#w-stats");
-      box.textContent = "Contacting NSRDB…";
-      try {
-        const text = await PVDWeather.getWeatherText(project, m => box.textContent += "\n" + m);
-        const st = PVDWeather.quickStats(text);
-        box.textContent = `NSRDB grid point   ${st.lat}, ${st.lon}   elevation ${st.elev} m   UTC${st.tz >= 0 ? "+" : ""}${st.tz}
-rows (hours)       ${st.rows}
-annual GHI         ${st.ghi.toFixed(0)} kWh/m²
-annual DNI         ${st.dni.toFixed(0)} kWh/m²
-annual DHI         ${st.dhi.toFixed(0)} kWh/m²
-air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
-        status("Weather data ready");
-      } catch (e) {
-        box.innerHTML = `<span style="color:#ff9b8a">${esc(e.message)}</span>\nUse the NSRDB Viewer + "Upload an NSRDB file" as a fallback.`;
-      }
-    };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -376,25 +366,24 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
     const yLabel = project.weather.dataset === "year" ? y : "TMY";
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Study Time</div>
-      <div class="nb-subtitle">One moment, an average day, or a stretch of the ${yLabel} weather year?</div>
       ${nbCell(`<div class="opts">
         <div class="opt${T.mode === "instant" ? " on" : ""}" data-mode="instant"><input type="radio" name="md" ${T.mode === "instant" ? "checked" : ""}>
-          <h4>Specific instant</h4><div class="hint">Operating point, I-V curve and irradiance at one hour.</div>
+          <h4>Specific instant</h4><div class="opt-desc">Operating point, I-V curve and irradiance at one hour.</div>
           <div class="opt-body"><input type="date" id="t-idate" value="${y}-${T.instant_date}" min="${y}-01-01" max="${y}-12-31">
           <select id="t-ihour">${[...Array(24)].map((_, h) => `<option value="${h}"${h === +T.instant_hour ? " selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select>
-          <div class="hint">local standard time (no daylight saving)</div></div></div>
+          <div class="opt-desc">local standard time</div></div></div>
         <div class="opt${T.mode === "typical_day" ? " on" : ""}" data-mode="typical_day"><input type="radio" name="md" ${T.mode === "typical_day" ? "checked" : ""}>
-          <h4>Typical day</h4><div class="hint">Every day of a month simulated, then averaged hour by hour.</div>
+          <h4>Typical day</h4><div class="opt-desc">Every day of a month simulated, then averaged hour by hour.</div>
           <div class="opt-body"><select id="t-month">${MONTHS.map((m, i) => `<option value="${i + 1}"${i + 1 === +T.typical_month ? " selected" : ""}>${m}</option>`).join("")}</select></div></div>
         <div class="opt${T.mode === "period" ? " on" : ""}" data-mode="period"><input type="radio" name="md" ${T.mode === "period" ? "checked" : ""}>
-          <h4>Time period</h4><div class="hint">Hour-by-hour from start to end date (inclusive).</div>
+          <h4>Time period</h4><div class="opt-desc">Hour-by-hour from start to end date (inclusive).</div>
           <div class="opt-body">from <input type="date" id="t-start" value="${y}-${T.period_start}" min="${y}-01-01" max="${y}-12-31"><br>
           to&nbsp;&nbsp;&nbsp; <input type="date" id="t-end" value="${y}-${T.period_end}" min="${y}-01-01" max="${y}-12-31">
           <div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap">
             <button class="btn" data-pp="01-01,12-31">Full year</button><button class="btn" data-pp="06-01,08-31">Jun–Aug</button>
             <button class="btn" data-pp="01-01,03-31">Q1</button><button class="btn" data-pp="07-01,07-31">July</button></div></div></div>
       </div>`)}
-      <div class="nb-text" id="t-msg"></div>`);
+      <div class="nb-text warn" id="t-msg"></div>`);
     const mmdd = v => v ? v.slice(5) : "";
     function setMode(m) { project.timing.mode = m; save(); goto(step); }
     $$(".opt[data-mode]").forEach(o => o.onclick = e => { if (e.target.closest("input:not([type=radio]),select,button")) return; setMode(o.dataset.mode); });
@@ -423,17 +412,19 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
     const custom = project.cellId === "custom";
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Cell</div>
-      <div class="nb-subtitle">Pick a cell from the datasheet library, or type in your own datasheet.</div>
       ${nbCell(`<div class="cell-grid">
-        <div>
-          <div class="lib-wrap"><table class="list" id="lib"><thead><tr><th>Manufacturer</th><th>Model</th><th>Technology</th><th>Pmax W</th><th>η %</th><th>Voc V</th><th>Isc A</th></tr></thead>
-          <tbody>${CELLS.map(x => `<tr data-id="${x.id}" class="${x.id === project.cellId ? "sel" : ""}"><td><span class="tech-chip" style="background:${techColor(x.technology)}"></span>${esc(x.manufacturer)}</td>
-            <td>${esc(x.model)}</td><td>${esc(x.technology)}</td><td class="num">${x.pmax_w.toFixed(3)}</td><td class="num">${x.eff_pct.toFixed(1)}</td>
-            <td class="num">${x.voc_v.toFixed(3)}</td><td class="num">${x.isc_a.toFixed(3)}</td></tr>`).join("")}
-            <tr data-id="custom" class="${custom ? "sel" : ""}"><td colspan="7"><i>Custom datasheet…</i></td></tr></tbody></table></div>
-          <fieldset style="margin-top:10px"><legend>Datasheet values (STC: 1000 W/m², 25 °C, AM1.5G)${custom ? "" : " — edit to make a custom copy"}</legend>
+        <div class="opt-stack">
+          <div class="opt${custom ? "" : " on"}" data-cellmode="library"><input type="radio" name="cm" ${custom ? "" : "checked"}>
+            <h4>Datasheet library</h4><div class="opt-desc">Published datasheets of commercial cells. Click a row to use that cell.</div>
+            <div class="opt-body lib-wrap"><table class="list" id="lib"><thead><tr><th>Manufacturer</th><th>Model</th><th>Pmax W</th><th>η %</th><th>Voc V</th><th>Isc A</th></tr></thead>
+            <tbody>${CELLS.map(x => `<tr data-id="${x.id}" class="${!custom && x.id === project.cellId ? "sel" : ""}"><td><span class="tech-chip" style="background:${techColor(x.technology)}"></span>${esc(x.manufacturer)}</td>
+              <td title="${esc(x.technology)}">${esc(x.model)}</td><td class="num">${x.pmax_w.toFixed(3)}</td><td class="num">${x.eff_pct.toFixed(1)}</td>
+              <td class="num">${x.voc_v.toFixed(3)}</td><td class="num">${x.isc_a.toFixed(3)}</td></tr>`).join("")}</tbody></table></div></div>
+          <div class="opt${custom ? " on" : ""}" data-cellmode="custom"><input type="radio" name="cm" ${custom ? "checked" : ""}>
+            <h4>Custom datasheet</h4><div class="opt-desc">Enter the STC values of any cell in the datasheet values below.</div></div>
+          <fieldset><legend>Datasheet values (STC: 1000 W/m², 25 °C, AM1.5G)</legend>
             <div class="ds-form">${DS_FIELDS.map(([k, lab, ty]) => `<label>${lab}<input type="${ty}" data-k="${k}" step="any" value="${esc(c ? c[k] ?? "" : "")}"></label>`).join("")}</div>
-            <div class="hint" id="ds-msg" style="margin-top:6px"></div>
+            <div class="warn" id="ds-msg" style="margin-top:6px"></div>
           </fieldset>
         </div>
         <div>
@@ -445,15 +436,23 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
             ${c && c.notes ? `<br>Note: ${esc(c.notes)}` : ""}</div></div>
           <div style="margin-top:10px"><canvas class="ivprev" id="ivprev" width="600" height="360"></canvas></div>
           <div class="readout" id="fit-readout" style="margin-top:8px">single-diode fit: waiting for the Python engine…</div>
-        </div></div>`)}
-      <div class="nb-text">The five single-diode parameters (photocurrent, saturation current, series and shunt resistance, ideality) are solved from
-      Isc, Voc, Impp, Vmpp and the Voc temperature coefficient (De Soto 2006). The fit is shown at STC, at 50 °C and at 200 W/m².</div>`);
+        </div></div>`)}`);
 
-    $$("#lib tbody tr").forEach(tr => tr.onclick = () => {
-      if (tr.dataset.id === "custom") { project.cellId = "custom"; project.cell = deepCopy(project.cell || CELLS[0]); project.cell.manufacturer = "Custom"; project.cell.source_url = ""; project.cell.notes = ""; }
-      else { project.cellId = tr.dataset.id; project.cell = deepCopy(CELLS.find(x => x.id === tr.dataset.id)); }
+    function useLibrary(id) {
+      project.cellId = id; project.libraryId = id;
+      project.cell = deepCopy(CELLS.find(x => x.id === id) || CELLS[0]);
       save(); goto(step);
-    });
+    }
+    function useCustom() {
+      if (project.cellId === "custom") return;
+      project.cellId = "custom";
+      project.cell = deepCopy(project.cell || CELLS[0]);
+      Object.assign(project.cell, { manufacturer: "Custom", model: "My cell", source_url: "", source_name: "", notes: "", wafer: "" });
+      save(); goto(step);
+    }
+    $$("#lib tbody tr").forEach(tr => tr.onclick = e => { e.stopPropagation(); useLibrary(tr.dataset.id); });
+    $(".opt[data-cellmode=library]").onclick = () => { if (custom) useLibrary(project.libraryId || CELLS[0].id); };
+    $(".opt[data-cellmode=custom]").onclick = useCustom;
     $$(".ds-form input").forEach(inp => inp.onchange = () => {
       const k = inp.dataset.k;
       if (project.cellId !== "custom") { project.cellId = "custom"; project.cell.source_url = ""; project.cell.source_name = "edited from " + project.cell.model; }
@@ -464,7 +463,7 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
       save(); goto(step);
     });
     const [st, msg] = checkCell(project);
-    $("#ds-msg").innerHTML = st === "green" ? "Values look consistent." : `<span class="warn">${esc(msg)}</span>`;
+    $("#ds-msg").textContent = st === "green" ? "" : msg;
     if (st !== "red") previewFit();
   }
 
@@ -515,7 +514,6 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
     const az = [[0, "N"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"]];
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Arrangement</div>
-      <div class="nb-subtitle">How many cells, how they are wired, and how the array is mounted.</div>
       ${nbCell(`<div class="arr-grid">
         <fieldset><legend>Electrical</legend>
           <label class="row"><span>Cells in series (per string)</span><span class="spinner"><button data-sp="cells_series,-1">−</button><input type="number" id="a-ns" min="1" value="${a.cells_series}"><button data-sp="cells_series,1">+</button></span></label>
@@ -623,10 +621,9 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
   function renderRun(nb) {
     const p = project, t = p.timing;
     const timingExpr = t.mode === "instant" ? `Instant["${t.instant_date}", ${t.instant_hour}]` : t.mode === "typical_day" ? `TypicalDay[${t.typical_month}]` : `Period["${t.period_start}", "${t.period_end}"]`;
-    const bad = STEPS.slice(0, 5).map((s, i) => [i, ...s.check(p)]).filter(x => x[1] === "red");
+    const bad = STEPS.slice(0, RUN_STEP).map((s, i) => [i, ...s.check(p)]).filter(x => x[1] === "red");
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Run &amp; Report</div>
-      <div class="nb-subtitle">Simulate the study and produce the PDF report.</div>
       ${nbCell(`<div class="input-form"><span class="kw">RunStudy</span>[
   <span class="kw">Location</span>[${(+p.location.latitude).toFixed(4)}, ${(+p.location.longitude).toFixed(4)}],   <span class="str">(* ${esc(p.location.name)} *)</span>
   <span class="kw">Weather</span>[<span class="str">"${p.weather.dataset === "year" ? "NSRDB " + p.weather.year : p.weather.dataset === "upload" ? "upload: " + esc(p.weather.uploadName || "?") : "NSRDB TMY"}"</span>],
@@ -655,9 +652,9 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
 
   async function runStudy() {
     if (!project || running) return;
-    const bad = STEPS.slice(0, 5).findIndex(s => s.check(project)[0] === "red");
+    const bad = STEPS.slice(0, RUN_STEP).findIndex(s => s.check(project)[0] === "red");
     if (bad >= 0) { goto(bad); status("Fix the red step before running."); return; }
-    if (step !== 5) goto(5);
+    if (step !== RUN_STEP) goto(RUN_STEP);
     running = true; $("#run-btn").disabled = true; $("#run-out").innerHTML = "";
     const p = project, t0 = performance.now();
     try {
@@ -768,7 +765,7 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
           <label class="row"><span style="min-width:80px">E-mail</span><input type="text" id="dlg-mail" style="width:320px" value="${esc(s.nsrdb_email)}" placeholder="only without a relay"></label>`, ["Save", "Cancel"]);
         if (r === "Save") {
           PVDStore.settings.set({ relay_url: dialog.values["dlg-relay"].trim(), nsrdb_api_key: dialog.values["dlg-key"].trim(), nsrdb_email: dialog.values["dlg-mail"].trim() });
-          if (project && step === 1) goto(1); status("Settings saved");
+          if (project && step === WEATHER_STEP) goto(WEATHER_STEP); status("Settings saved");
         }
         break;
       }
@@ -824,7 +821,7 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
         if (!st.rows) throw new Error("no data rows found");
         await PVDStore.blobs.set("upload:" + project.id, text);
         project.weather.dataset = "upload"; project.weather.uploadName = f.name; save(); goto(step);
-        $("#w-stats").textContent = `${f.name}: ${st.rows} rows, annual GHI ${st.ghi.toFixed(0)} kWh/m², grid point ${st.lat}, ${st.lon}`;
+        status(`${f.name}: ${st.rows} rows, annual GHI ${st.ghi.toFixed(0)} kWh/m²`);
       } catch (err) { dialog("Upload weather", `This does not look like an NSRDB CSV (${esc(err.message)}).`); }
     };
   }
@@ -839,7 +836,7 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
     renderWelcome(); showScreen("welcome"); updateChrome();
     const sb = $("#sb-engine");
     backend.init(t => sb.innerHTML = `<i class="light light-amber"></i>Python: ${esc(t)}…`)
-      .then(() => { sb.innerHTML = `<i class="light light-green"></i>Python engine ready`; if (project && step === 3) previewFit(); const rl = $("#run-log"); if (rl) log("engine ready", "dim"); })
+      .then(() => { sb.innerHTML = `<i class="light light-green"></i>Python engine ready`; if (project && step === CELL_STEP) previewFit(); const rl = $("#run-log"); if (rl) log("engine ready", "dim"); })
       .catch(e => { sb.innerHTML = `<i class="light light-red"></i>Python failed: ${esc(e.message)}`; });
   }
 
