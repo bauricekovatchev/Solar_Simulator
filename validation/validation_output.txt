@@ -1,0 +1,90 @@
+
+====================================================================================================
+Check 1  Datasheet fit (least squares)
+====================================================================================================
+cell                         worst residual  Pmax model  Vmp x Imp    error  gamma model  gamma datasheet
+sunpower-c60-j                      1.3e-15      3.4513     3.4513  +0.000%       -0.311           -0.320
+maxeon-gen3-363                     2.0e-15      3.6266     3.6266  +0.000%       -0.258           -0.290
+tongwei-tnc-m10-252                 3.3e-03      8.4072     8.4349  -0.329%       -0.300           -0.320
+aoli-topcon-m10-240                 2.4e-15      7.9215     7.9215  -0.000%       -0.293           -0.320
+lne-m10-perc-228                    2.2e-15      7.5265     7.5265  +0.000%       -0.409           -0.380
+runda-m6-perc                       1.8e-02      6.5200     6.5248  -0.073%       -0.304           -0.380
+enewe-p156-4bb-180                  1.7e-15      4.4000     4.4000  +0.000%       -0.402           -0.450
+huasun-hs-g12-250                   3.2e-15      5.5176     5.5176  +0.000%       -0.251           -0.240
+Residual: largest of the five fit equations, as a fraction of Isc. Above ~1e-6 the datasheet cannot be matched
+exactly by a single-diode model, and the Pmax error shows by how much. Gamma (%/°C) is held out of the fit.
+
+====================================================================================================
+Check 2  Current and Voc (Newton's method vs exact Lambert W)
+====================================================================================================
+cell                          max |dI|/IL  max |dVoc| (V)  Voc residual: Newton  Lambert W
+sunpower-c60-j                    8.2e-15         6.7e-15               4.9e-15    2.7e-13
+maxeon-gen3-363                   5.3e-15         1.6e-14               4.3e-15    7.2e-13
+tongwei-tnc-m10-252               6.8e-15         3.6e-05               4.5e-15    1.3e-03
+aoli-topcon-m10-240               5.5e-15         4.9e-13               5.5e-15    2.3e-11
+lne-m10-perc-228                  5.4e-15         1.3e-13               3.5e-15    4.6e-12
+runda-m6-perc                     9.2e-15         6.8e-15               5.8e-15    2.3e-13
+enewe-p156-4bb-180                6.3e-15         1.0e-14               4.9e-15    4.2e-13
+huasun-hs-g12-250                 8.1e-15         1.9e-14               4.8e-15    7.5e-13
+Where Voc differs, the residual shows which answer satisfies the equation: Lambert W subtracts two numbers near
+IL x Rsh, which loses precision when the fitted Rsh is very large.
+
+Newton's error after each step (sunpower-c60-j, STC, V = Vmp = 0.5820 V):
+  step 1: |I - I_exact| = 5.7e-04 A
+  step 2: |I - I_exact| = 1.4e-09 A
+  step 3: |I - I_exact| = 1.8e-15 A
+  step 4: |I - I_exact| = 2.7e-15 A
+  step 5: |I - I_exact| = 2.7e-15 A
+Each error is roughly the square of the one before (quadratic convergence) until it reaches machine precision.
+
+====================================================================================================
+Check 3  Maximum power point (golden-section search vs dP/dV = 0)
+====================================================================================================
+cell                          max |dP/dV| / IL  max |dV| / Vmp  max |dP| / Pmp
+sunpower-c60-j                         1.1e-07         4.9e-09         2.1e-16
+maxeon-gen3-363                        1.5e-07         7.6e-09         5.3e-16
+tongwei-tnc-m10-252                    1.2e-07         5.8e-09         3.7e-16
+aoli-topcon-m10-240                    1.0e-07         6.1e-09         3.3e-16
+lne-m10-perc-228                       1.1e-07         5.6e-09         2.5e-16
+runda-m6-perc                          1.3e-07         8.7e-09         6.3e-16
+enewe-p156-4bb-180                     1.0e-07         5.4e-09         2.7e-16
+huasun-hs-g12-250                      1.1e-07         4.3e-09         2.3e-16
+After 60 steps the search interval is 3e-13 of Voc wide, but the voltage is only found to ~1e-8:
+near a flat peak, power at two nearby voltages differs by less than rounding error (~1e-16), so the search
+cannot tell which side is higher. The power lost to that is ~1e-16, far below anything measurable.
+
+====================================================================================================
+Check 4  Cell temperature (RK4 on the heat-balance ODE)
+====================================================================================================
+Assumed heat capacity 9500 J/m^2/K, U = 29.0 W/m^2/K  ->  thermal time constant tau = 5.5 min
+
+(a) 800 W/m^2, 20 °C air, after 3 h: ODE 39.190319 °C   Block 7 steady state 39.190319 °C
+
+(b) Error at t = 10 min after sunlight switches on (exact T = 36.116789 °C):
+     time step  Euler error    RK4 error
+       300.0 s     2.94e+00     7.18e-02
+       150.0 s     1.42e+00     3.03e-03   halving dt cut the error by: Euler x2.1, RK4 x23.7
+        75.0 s     6.76e-01     1.56e-04   halving dt cut the error by: Euler x2.1, RK4 x19.4
+        37.5 s     3.30e-01     8.86e-06   halving dt cut the error by: Euler x2.0, RK4 x17.6
+    Euler's error halves when dt halves (first order); RK4's falls by a factor approaching 16 (fourth order).
+
+(c) Synthetic day, clouds every 10 min (one cell): peak temperature ODE 41.7 °C vs steady 44.0 °C;
+    day energy ODE 16.578 Wh vs steady 16.415 Wh (+0.99 %)
+    Thermal lag smooths the temperature; the steady-state formula overshoots in sun and undershoots in shade.
+
+====================================================================================================
+Check 5  Photocurrent ceiling (integration of the AM1.5G spectrum)
+====================================================================================================
+Integrated AM1.5G irradiance: 1000.37 W/m^2
+Ceiling at 1.12 eV (silicon): 43.8 mA/cm^2;   at 1.40 eV: 32.8 mA/cm^2
+
+cell                          Isc / area (mA/cm^2)  share of ceiling
+sunpower-c60-j                                41.3             94.4%
+maxeon-gen3-363                               40.1             91.7%
+tongwei-tnc-m10-252                           41.5             94.8%
+aoli-topcon-m10-240                           41.4             94.7%
+lne-m10-perc-228                              41.1             93.9%
+runda-m6-perc                                 41.7             95.2%
+enewe-p156-4bb-180                            35.5             81.0%
+huasun-hs-g12-250                             39.8             90.9%
+Area is the library's cell area, derived from Pmax and the stated efficiency (tools/build_cells.py).
