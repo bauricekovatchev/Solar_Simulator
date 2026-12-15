@@ -64,13 +64,25 @@ def parse_nsrdb_csv(text, source="NSRDB PSM v4"):
 
   dates = np.array([f"{y:04d}-{m:02d}-{d:02d}T{h:02d}:{mi:02d}" for y, m, d, h, mi in zip(year, month, day, hour, minute)],
                    dtype="datetime64[m]")
+
+  # Timestamps are in the file's "Time Zone" (0 when the file was requested in UTC); convert them to the
+  # site's local standard time ("Local Time Zone") so dates and hours mean what the user expects
+  tz_stamps = float(meta.get("timezone", "0") or 0)
+  tz_local = float(meta.get("localtimezone", meta.get("timezone", "0")) or 0)
+  dates = dates + np.timedelta64(int(round((tz_local - tz_stamps)*60)), "m")
+  first_year = int(year.min())
+  year_start = np.datetime64(f"{first_year:04d}-01-01T00:00")
+  year_end = np.datetime64(f"{first_year + 1:04d}-01-01T00:00")
+  year_length = year_end - year_start
+  dates = np.where(dates < year_start, dates + year_length, dates)      # hours shifted across New Year wrap round
+  dates = np.where(dates >= year_end, dates - year_length, dates)
   order = np.argsort(dates)
 
   weather = {
     "latitude": float(meta.get("latitude", "nan")),
     "longitude": float(meta.get("longitude", "nan")),
     "elevation": float(meta.get("elevation", "0") or 0),
-    "utc_offset": float(meta.get("timezone", meta.get("localtimezone", "0")) or 0),
+    "utc_offset": tz_local,
     "source": source + (" TMY" if is_tmy else f" {int(year[0])}"),
     "is_tmy": bool(is_tmy),
     "time_local": dates[order],

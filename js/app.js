@@ -244,7 +244,7 @@ const App = (() => {
         </div>
         <div class="welcome-res">
           <a href="https://github.com/bauricekovatchev/Solar_Simulator/blob/main/docs/ENGINE_API.md" target="_blank" rel="noopener">Engine &amp; model documentation<small>equations, data flow, plug-in API</small></a>
-          <a href="https://nsrdb.nrel.gov/data-viewer" target="_blank" rel="noopener">NSRDB Data Viewer<small>download weather files by hand</small></a>
+          <a href="https://nsrdb.nlr.gov/data-viewer" target="_blank" rel="noopener">NSRDB Data Viewer<small>download weather files by hand</small></a>
           <a href="https://github.com/bauricekovatchev/Solar_Simulator" target="_blank" rel="noopener">Source on GitHub<small>bauricekovatchev/Solar_Simulator</small></a>
           <a href="Old/" target="_blank">PV Cell Builder (old version)<small>layer-by-layer device physics</small></a>
         </div>
@@ -330,12 +330,14 @@ const App = (() => {
           <h4>A specific historical year</h4><div class="hint">Real measured-from-satellite weather for one year.</div>
           <div class="opt-body"><select id="w-year">${PVDWeather.YEARS.map(y => `<option${y === W.year ? " selected" : ""}>${y}</option>`).join("")}</select></div></div>
         <div class="opt${W.dataset === "upload" ? " on" : ""}" data-ds="upload"><input type="radio" name="ds" ${W.dataset === "upload" ? "checked" : ""}>
-          <h4>Upload an NSRDB file</h4><div class="hint">A CSV downloaded from the <a href="https://nsrdb.nrel.gov/data-viewer" target="_blank" rel="noopener">NSRDB Viewer</a> (SAM CSV format).</div>
+          <h4>Upload an NSRDB file</h4><div class="hint">A CSV downloaded from the <a href="https://nsrdb.nlr.gov/data-viewer" target="_blank" rel="noopener">NSRDB Viewer</a> (SAM CSV format).</div>
           <div class="opt-body"><button class="btn" id="w-upload">Choose file…</button> <span class="hint" id="w-upname">${esc(W.uploadName || "no file")}</span></div></div>
       </div>`)}
       <div class="nb-section">Data access</div>
       ${nbCell(`<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
-        <span>NSRDB API key <span class="num">${esc(s.nsrdb_api_key.slice(0, 6))}…</span> · e-mail <span class="num">${esc(s.nsrdb_email)}</span></span>
+        <span>${s.relay_url ? `NSRDB via relay <span class="num">${esc(s.relay_url.replace("https://", ""))}</span>`
+          : s.nsrdb_api_key ? `NSRDB direct, key <span class="num">${esc(s.nsrdb_api_key.slice(0, 6))}…</span> (browsers may block this)`
+          : `<span class="warn">No relay or API key set: use Change… or upload a file.</span>`}</span>
         <button class="btn" id="w-settings">Change…</button>
         <button class="btn btn-gold" id="w-fetch">Download &amp; preview</button></div>
         <div class="stats" id="w-stats" style="margin-top:8px">Press "Download &amp; preview" to check the data now (it is also fetched automatically when you run).</div>`)}
@@ -758,10 +760,16 @@ air temperature    ${st.tmin.toFixed(1)} … ${st.tmax.toFixed(1)} °C`;
       case "run": runStudy(); break;
       case "settings": {
         const s = PVDStore.settings.get();
-        const r = await dialog("Settings — NSRDB access", `<p class="hint">Weather comes from the NSRDB API. Keys are free at <a href="https://developer.nrel.gov/signup/" target="_blank" rel="noopener">developer.nrel.gov/signup</a>.</p>
-          <label class="row"><span style="min-width:80px">API key</span><input type="text" id="dlg-key" style="width:320px" value="${esc(s.nsrdb_api_key)}"></label>
-          <label class="row"><span style="min-width:80px">E-mail</span><input type="text" id="dlg-mail" style="width:320px" value="${esc(s.nsrdb_email)}"></label>`, ["Save", "Cancel"]);
-        if (r === "Save") { PVDStore.settings.set({ nsrdb_api_key: dialog.values["dlg-key"].trim(), nsrdb_email: dialog.values["dlg-mail"].trim() }); if (project && step === 1) goto(1); status("Settings saved"); }
+        const r = await dialog("Settings — NSRDB access", `<p class="hint">Weather comes from the NSRDB API. Browsers cannot read it directly from this site, so requests go through
+          a small relay (see <span class="num">relay/</span> in the repository). Alternatively enter your own key (free at
+          <a href="https://developer.nlr.gov/signup/" target="_blank" rel="noopener">developer.nlr.gov/signup</a>); direct requests work only where the browser allows them.</p>
+          <label class="row"><span style="min-width:80px">Relay URL</span><input type="text" id="dlg-relay" style="width:320px" value="${esc(s.relay_url)}" placeholder="https://pvdsyst-nsrdb.<you>.workers.dev"></label>
+          <label class="row"><span style="min-width:80px">API key</span><input type="text" id="dlg-key" style="width:320px" value="${esc(s.nsrdb_api_key)}" placeholder="only without a relay"></label>
+          <label class="row"><span style="min-width:80px">E-mail</span><input type="text" id="dlg-mail" style="width:320px" value="${esc(s.nsrdb_email)}" placeholder="only without a relay"></label>`, ["Save", "Cancel"]);
+        if (r === "Save") {
+          PVDStore.settings.set({ relay_url: dialog.values["dlg-relay"].trim(), nsrdb_api_key: dialog.values["dlg-key"].trim(), nsrdb_email: dialog.values["dlg-mail"].trim() });
+          if (project && step === 1) goto(1); status("Settings saved");
+        }
         break;
       }
       case "clear-cache": await PVDStore.blobs.clear(); status("Weather cache and stored reports cleared"); break;

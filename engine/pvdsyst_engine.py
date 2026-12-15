@@ -279,10 +279,15 @@ def _select_hours(time_local, timing):
   days = time_local.astype("datetime64[D]")
   year = str(time_local[0].astype("datetime64[Y]"))
   if mode == "instant":
+    # The hour that starts at instant_hour (NSRDB stamps hourly values at :00 or at the :30 midpoint)
     target = np.datetime64(f"{year}-{timing['instant_date']}T{int(timing['instant_hour']):02d}:00")
-    i = int(np.argmin(np.abs((time_local - target).astype("timedelta64[m]").astype(float))))
-    mask = np.zeros(time_local.size, bool)
-    mask[i] = True
+    mask = (time_local >= target) & (time_local < target + np.timedelta64(60, "m"))
+    if not mask.any():
+      i = int(np.argmin(np.abs((time_local - target).astype("timedelta64[m]").astype(float))))
+      mask[i] = True
+    first = np.argmax(mask)
+    mask[:] = False
+    mask[first] = True
     return mask
   if mode == "typical_day":
     month = (time_local.astype("datetime64[M]").astype(int) % 12) + 1

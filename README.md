@@ -25,8 +25,19 @@ See [docs/ENGINE_API.md](docs/ENGINE_API.md) for the models, data formats and pl
 | `data/cells.json` | cell datasheet library (built by `tools/build_cells.py`) |
 | `docs/ENGINE_API.md` | models, validation, backend/results formats |
 | `tools/` | scripts that build the cell library and the US map data |
+| `relay/` | Cloudflare Worker that fetches NSRDB data for the site (browsers can't read the API directly) |
 | `Old/` | the earlier PV Cell Builder (layer-by-layer device physics) and notebooks |
 
 ## Running locally
 Any static web server works, for example `python -m http.server` in this folder, then open http://localhost:8000.
 (Opening `index.html` directly from disk does not work, because the browser blocks the Python worker.)
+
+## Weather relay (one-time setup)
+Browsers block web pages from reading the NSRDB API directly (no CORS header), so the site asks a small relay instead.
+1. Create a free Cloudflare account, then **Workers & Pages → Create → Create Worker**, name it `pvdsyst-nsrdb`, deploy.
+2. **Edit code**, replace everything with `relay/nsrdb_relay_worker.js`, deploy.
+3. **Settings → Variables and Secrets**: add secrets `NSRDB_API_KEY` and `NSRDB_EMAIL` (free key: https://developer.nlr.gov/signup/).
+4. Test: `https://pvdsyst-nsrdb.<your-subdomain>.workers.dev/?dataset=tmy&lat=41.82&lon=-71.41` should download a CSV.
+5. Put that URL in `relay_url` in `js/storage.js` (or in the site under Tools ▸ Settings). Current relay: https://dawn-fog-ae82.bb-kovatchev.workers.dev
+
+Without a relay, studies still run from an NSRDB CSV uploaded in step 2.

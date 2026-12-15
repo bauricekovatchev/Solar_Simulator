@@ -5,10 +5,12 @@ const PVDStore = (() => {
   const PROJECTS_KEY = "pvdsyst.projects.v1";
   const SETTINGS_KEY = "pvdsyst.settings.v1";
 
-  // Default NSRDB access. NREL keys are free: https://developer.nrel.gov/signup/
+  // Default weather access: the PVDsyst relay (relay/nsrdb_relay_worker.js) holds the NSRDB key.
+  // A personal NSRDB key (free at https://developer.nlr.gov/signup/) is only needed without a relay.
   const DEFAULT_SETTINGS = {
-    nsrdb_api_key: "wCzP8DMKzJkGn7JBhHpGkCKFKnKrd8DM9gcWqB7L",
-    nsrdb_email: "bb.kovatchev@gmail.com",
+    relay_url: "https://dawn-fog-ae82.bb-kovatchev.workers.dev",
+    nsrdb_api_key: "",
+    nsrdb_email: "",
   };
 
   function readJSON(key, fallback) {

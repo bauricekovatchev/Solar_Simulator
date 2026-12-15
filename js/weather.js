@@ -4,8 +4,8 @@
 //   upload: a CSV the user downloaded from the NSRDB Viewer (stored per project)
 
 const PVDWeather = (() => {
-  // NREL was renamed; try the new API host first, then the old one
-  const HOSTS = ["https://developer.nlr.gov", "https://developer.nrel.gov"];
+  // NREL is now NLR: developer.nrel.gov stopped resolving on 29 May 2026, so only the new host is used
+  const HOSTS = ["https://developer.nlr.gov"];
   const ENDPOINTS = {
     tmy: "/api/nsrdb/v2/solar/nsrdb-GOES-tmy-v4-0-0-download.csv",
     year: "/api/nsrdb/v2/solar/nsrdb-GOES-aggregated-v4-0-0-download.csv",
@@ -16,12 +16,14 @@ const PVDWeather = (() => {
     return `nsrdb:${w.dataset}:${w.dataset === "year" ? w.year : "tmy"}:${lat.toFixed(2)}:${lon.toFixed(2)}`;
   }
 
-  async function fetchNSRDB(w, lat, lon, log) {
-    const key = cacheKey(w, lat, lon);
-    const cached = await PVDStore.blobs.get(key);
-    if (cached) { log && log(`Weather: using cached NSRDB file (${key})`); return cached; }
-
-    const s = PVDStore.settings.get();
+  // Build the request: through the PVDsyst relay (normal case) or straight to the API (needs your own key,
+  // and only works where the browser allows it)
+  function requestUrl(w, lat, lon, s) {
+    if (s.relay_url) {
+      const q = new URLSearchParams({ dataset: w.dataset === "year" ? "year" : "tmy", lat: lat.toFixed(4), lon: lon.toFixed(4) });
+      if (w.dataset === "year") q.set("year", String(w.year));
+      return s.relay_url.replace(/\/+$/, "") + "/?" + q;
+    }
     const params = new URLSearchParams({
       api_key: s.nsrdb_api_key, email: s.nsrdb_email,
       wkt: `POINT(${lon.toFixed(4)} ${lat.toFixed(4)})`,
@@ -30,27 +32,36 @@ const PVDWeather = (() => {
       attributes: "air_temperature,dhi,dni,ghi,wind_speed",
       full_name: "PVDsyst user", affiliation: "PVDsyst", reason: "research", mailing_list: "false",
     });
-    let lastError = null;
-    for (const host of HOSTS) {
-      const url = `${host}${ENDPOINTS[w.dataset === "year" ? "year" : "tmy"]}?${params}`;
-      log && log(`Weather: requesting ${host.replace("https://", "")} …`);
-      try {
-        const resp = await fetch(url);
-        const text = await resp.text();
-        if (!resp.ok || !/^Source|^"Source/.test(text.trim())) {
-          let msg = text.slice(0, 300);
-          try { const j = JSON.parse(text); msg = (j.errors || [j.error && j.error.message || j.message]).join("; "); } catch (e) { }
-          lastError = new Error(`NSRDB answered HTTP ${resp.status}: ${msg}`);
-          if (resp.status === 400 || resp.status === 403 || resp.status === 422) break;   // a real API error, not a host problem
-          continue;
-        }
-        await PVDStore.blobs.set(key, text);
-        return text;
-      } catch (e) {
-        lastError = new Error(`Could not reach ${host} (${e.message}). The browser may be blocking the request, or the site is down.`);
-      }
+    return `${HOSTS[0]}${ENDPOINTS[w.dataset === "year" ? "year" : "tmy"]}?${params}`;
+  }
+
+  async function fetchNSRDB(w, lat, lon, log) {
+    const key = cacheKey(w, lat, lon);
+    const cached = await PVDStore.blobs.get(key);
+    if (cached) { log && log(`Weather: using cached NSRDB file (${key})`); return cached; }
+
+    const s = PVDStore.settings.get();
+    if (!s.relay_url && !s.nsrdb_api_key) {
+      throw new Error("No weather source set up: add the relay URL (or your own NSRDB key) under Tools ▸ Settings, or upload an NSRDB file in step 2.");
     }
-    throw lastError;
+    const url = requestUrl(w, lat, lon, s);
+    log && log(`Weather: requesting NSRDB ${s.relay_url ? "via relay" : "directly"} …`);
+    let resp, text;
+    try {
+      resp = await fetch(url);
+      text = await resp.text();
+    } catch (e) {
+      throw new Error(s.relay_url
+        ? `Could not reach the relay at ${s.relay_url} (${e.message}).`
+        : `The browser blocked the direct NSRDB request (${e.message}). Set up the relay (Tools ▸ Settings) or upload a file in step 2.`);
+    }
+    if (!resp.ok || !/^"?Source/.test(text.trim())) {
+      let msg = text.slice(0, 300);
+      try { const j = JSON.parse(text); msg = (j.errors || [j.error && j.error.message || j.message]).join("; "); } catch (e) { }
+      throw new Error(`NSRDB answered HTTP ${resp.status}: ${msg}`);
+    }
+    await PVDStore.blobs.set(key, text);
+    return text;
   }
 
   async function getWeatherText(project, log) {
