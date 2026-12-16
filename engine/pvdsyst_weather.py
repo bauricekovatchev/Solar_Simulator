@@ -12,7 +12,7 @@
 import csv
 import numpy as np
 
-TMY_YEAR = 2023          # TMY months come from different real years; they are relabelled to this (non-leap) year
+TMY_YEAR = 2023          # TMY months come from different real years; they are relabeled to this (non-leap) year
 
 # Column names differ slightly between NSRDB versions; compare them after removing spaces/underscores
 COLUMN_ALIASES = {

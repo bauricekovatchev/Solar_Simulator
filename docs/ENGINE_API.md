@@ -44,14 +44,13 @@ backend can pass them to `engine/pvdsyst_report.py`.
                "alpha_isc_pct", "beta_voc_pct", "gamma_pmax_pct", "eg_ev", "degdt"},
   "array":    {"cells_series", "strings_parallel", "tilt", "azimuth", "albedo",
                "mounting": "free_standing" | "semi_integrated" | "integrated",
-               "sky_model": "perez" | "haydavies" | "isotropic", "iam_b0",
                "soiling_pct", "mismatch_pct", "wiring_pct", "inverter_eff_pct"}
 }
 ```
 
 **`weatherText`**: an NSRDB PSM v4 file in SAM CSV format (two metadata lines, a header line, hourly rows with
 `Year, Month, Day, Hour, Minute, GHI, DNI, DHI, Temperature, Wind Speed`). Times are local standard time.
-`engine/pvdsyst_weather.py` turns it into the weather dictionary the engine uses; TMY files are relabelled to one
+`engine/pvdsyst_weather.py` turns it into the weather dictionary the engine uses; TMY files are relabeled to one
 calendar year (2023).
 
 ## 3. Results dictionary
@@ -78,9 +77,9 @@ Non-finite numbers are sent as `null`.
 | Sun position | NOAA solar position algorithm with refraction | Meeus, *Astronomical Algorithms*; NOAA solar calculator |
 | Extraterrestrial irradiance | Spencer (1971) | |
 | Air mass | Kasten & Young (1989) | |
-| Transposition | Perez 1990 (default), Hay–Davies, isotropic | Perez et al., *Solar Energy* 44 (1990) |
+| Transposition | Perez 1990 (all-sites composite coefficients) | Perez et al., *Solar Energy* 44 (1990) |
 | Ground reflection | isotropic, albedo × GHI × (1 − cos β)/2 | |
-| Angle losses | ASHRAE IAM, b0 = 0.05 by default; diffuse at Brandemuehl–Beckman effective angles | Duffie & Beckman |
+| Angle losses | ASHRAE IAM, b0 = 0.05 (fixed); diffuse at Brandemuehl–Beckman effective angles | Duffie & Beckman |
 | Soiling | constant fraction | |
 | Cell temperature | Heat-balance ODE C dT/dt = α G (1 − η) − (U_c + U_v v)(T − T_a), α = 0.9, solved with RK4 (5-minute steps, weather interpolated between hours, one-day lead-in); its steady state is the PVsyst/Faiman formula. C = 9.5 kJ/m²K is an assumed typical value | PVsyst documentation (U values) |
 | Cell I–V | De Soto 5-parameter single diode, fitted to Isc, Voc, Impp, Vmpp, α Isc, β Voc | De Soto, Klein & Beckman, *Solar Energy* 80 (2006) |

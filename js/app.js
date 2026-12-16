@@ -62,7 +62,7 @@ const App = (() => {
       cellId: CELLS[0] ? CELLS[0].id : "custom",
       cell: CELLS[0] ? deepCopy(CELLS[0]) : null,
       array: { cells_series: 60, strings_parallel: 1, tilt: 30, azimuth: 180, albedo: 0.2, mounting: "free_standing",
-               sky_model: "perez", iam_b0: 0.05, soiling_pct: 2, mismatch_pct: 1, wiring_pct: 1.5, inverter_eff_pct: 96 },
+               soiling_pct: 2, mismatch_pct: 1, wiring_pct: 1.5, inverter_eff_pct: 96 },
       lastRun: null, step: 0, stepVersion: 2,
     };
     return Object.assign(p, overrides);
@@ -511,7 +511,7 @@ const App = (() => {
   // ---------------------------------------------------------------------------------------------
   function renderArray(nb) {
     const a = project.array, c = project.cell;
-    const az = [[0, "N"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"]];
+    const az = [[0, "N"], [45, "NE"], [90, "E"], [135, "SE"], [180, "S"], [225, "SW"], [270, "W"], [315, "NW"]];
     nb.insertAdjacentHTML("beforeend", `
       <div class="nb-title">Arrangement</div>
       ${nbCell(`<div class="arr-grid">
@@ -528,19 +528,14 @@ const App = (() => {
           <fieldset><legend>Orientation &amp; mounting</legend>
             <label class="row"><span>Tilt from horizontal</span><input type="range" id="a-tilt-r" min="0" max="90" value="${a.tilt}" style="width:120px"><input type="number" id="a-tilt" min="0" max="90" value="${a.tilt}" style="width:60px"><span class="unit">°</span></label>
             <svg class="tilt-pic" id="a-tiltpic" viewBox="0 0 300 110"></svg>
-            <label class="row"><span>Azimuth (direction faced)</span><input type="number" id="a-az" min="0" max="360" value="${a.azimuth}" style="width:60px"><span class="unit">°</span>
-              ${az.map(([d, n]) => `<button class="btn" data-az="${d}" style="padding:2px 6px">${n}</button>`).join("")}</label>
+            <label class="row"><span>Azimuth</span><input type="number" id="a-az" min="0" max="360" value="${a.azimuth}" style="width:60px"><span class="unit">°</span></label>
+            <div class="az-row">${az.map(([d, n]) => `<button class="btn" data-az="${d}">${n}</button>`).join("")}</div>
             <label class="row"><span>Mounting (thermal)</span><select id="a-mount">
               <option value="free_standing"${a.mounting === "free_standing" ? " selected" : ""}>Free-standing rack (Uc = 29 W/m²K)</option>
               <option value="semi_integrated"${a.mounting === "semi_integrated" ? " selected" : ""}>Semi-integrated / roof gap (Uc = 20)</option>
               <option value="integrated"${a.mounting === "integrated" ? " selected" : ""}>Integrated / insulated back (Uc = 15)</option></select></label>
             <label class="row"><span>Ground albedo</span><input type="number" id="a-alb" min="0" max="1" step="0.05" value="${a.albedo}" style="width:60px">
               <span class="hint">grass 0.2 · concrete 0.3 · snow 0.8</span></label>
-            <label class="row"><span>Sky diffuse model</span><select id="a-sky">
-              <option value="perez"${a.sky_model === "perez" ? " selected" : ""}>Perez 1990 (PVsyst default)</option>
-              <option value="haydavies"${a.sky_model === "haydavies" ? " selected" : ""}>Hay–Davies</option>
-              <option value="isotropic"${a.sky_model === "isotropic" ? " selected" : ""}>Isotropic</option></select></label>
-            <label class="row"><span>IAM (ASHRAE b0)</span><input type="number" id="a-b0" min="0" max="0.2" step="0.01" value="${a.iam_b0}" style="width:60px"><span class="hint">0.05 = PVsyst default for glass</span></label>
           </fieldset>
           <fieldset><legend>Losses</legend>
             <label class="row"><span>Soiling</span><input type="number" id="a-soil" step="0.1" min="0" max="50" value="${a.soiling_pct}" style="width:60px"><span class="unit">%</span></label>
@@ -561,8 +556,6 @@ const App = (() => {
     $$("[data-az]").forEach(b => b.onclick = () => { $("#a-az").value = b.dataset.az; setA("azimuth", +b.dataset.az); });
     $("#a-mount").onchange = e => setA("mounting", e.target.value);
     $("#a-alb").onchange = e => setA("albedo", +e.target.value);
-    $("#a-sky").onchange = e => setA("sky_model", e.target.value);
-    $("#a-b0").onchange = e => setA("iam_b0", +e.target.value);
     $("#a-soil").onchange = e => setA("soiling_pct", +e.target.value);
     $("#a-mis").onchange = e => setA("mismatch_pct", +e.target.value);
     $("#a-wire").onchange = e => setA("wiring_pct", +e.target.value);
@@ -779,7 +772,7 @@ const App = (() => {
         dialog("About PVDsyst", `<p style="font:italic bold 22px Georgia;color:#8c1d18;margin:0">PVDsyst 1.0</p>
           <p>Photovoltaic simulation from cell datasheets and NSRDB weather. Named for Providence (PVD), where it was written.</p>
           <p>PHYS 1640 final project, Brown University<br>Baurice Kovatchev &amp; Ethan Lynn</p>
-          <p class="hint">Models: NOAA solar position · Perez / Hay–Davies / isotropic transposition · ASHRAE IAM · PVsyst thermal model ·
+          <p class="hint">Models: NOAA solar position · Perez 1990 transposition · ASHRAE IAM (b0 = 0.05) · PVsyst thermal model ·
           De Soto (2006) single-diode model fitted to datasheets. Weather: NREL NSRDB PSM v4. Map: US Census boundaries (us-atlas). Runs Python in the browser with Pyodide.</p>`); break;
       case "docs": window.open("https://github.com/bauricekovatchev/Solar_Simulator/blob/main/docs/ENGINE_API.md", "_blank"); break;
       case "old": window.open("Old/", "_blank"); break;

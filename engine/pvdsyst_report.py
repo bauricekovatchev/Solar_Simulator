@@ -137,8 +137,8 @@ def _page_summary(pdf, study, results, n_pages):
     ("Vmpp / Impp (STC)", f"{s['vmp_array_stc_v']:.2f} V / {s['imp_array_stc_a']:.2f} A"),
     ("Tilt / azimuth", f"{float(arr['tilt']):.0f}° / {float(arr['azimuth']):.0f}°"),
     ("Mounting", mounting),
-    ("Sky model / albedo", f"{arr.get('sky_model', 'perez').capitalize()} / {float(arr.get('albedo', 0.2)):.2f}"),
-    ("IAM", f"ASHRAE, b0 = {float(arr.get('iam_b0', 0.05)):.2f}"),
+    ("Sky model / albedo", f"Perez / {float(arr.get('albedo', 0.2)):.2f}"),
+    ("IAM", "ASHRAE, b0 = 0.05"),
     ("Soiling / mismatch / wiring", f"{float(arr['soiling_pct']):.1f} / {float(arr['mismatch_pct']):.1f} / "
                                     f"{float(arr['wiring_pct']):.1f} %"),
     ("Inverter efficiency", f"{float(arr['inverter_eff_pct']):.1f} %"),
@@ -400,7 +400,7 @@ def _page_weather(pdf, study, results, n_pages, page_no):
   ok = np.isfinite(eff) & (poa > 50)
   sc = ax.scatter(poa[ok], eff[ok]*100, c=tc[ok], s=5, cmap="coolwarm", lw=0)
   ax.set_xlabel("POA irradiance (W/m²)"); ax.set_ylabel("cell efficiency (%)"); ax.grid(True)
-  ax.set_title("Efficiency vs irradiance (colour = cell temperature)")
+  ax.set_title("Efficiency vs irradiance (color = cell temperature)")
   cb = fig.colorbar(sc, ax=ax); cb.set_label("°C")
   _box(fig, [0.68, 0.07, 0.28, 0.22], "Totals", [
     ("GHI", f"{s['insolation_ghi_kwh_m2']:.1f} kWh/m²"),

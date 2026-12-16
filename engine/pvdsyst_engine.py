@@ -280,7 +280,8 @@ def sun_position(time_utc, latitude, longitude):
 # =====================================================================================================
 # Block 6  Light reaching the cell  (supporting model)
 # This section turns the weather file's horizontal sunlight into G_eff, the light that actually reaches the cell,
-# by splitting it into direct sun, sky light and ground reflection on the tilted panel, then removing glass and dirt losses.
+# by splitting it into direct sun, sky light (Perez 1990) and ground reflection on the tilted panel,
+# then removing reflection losses at the glass (ASHRAE incidence angle modifier) and dirt losses.
 # =====================================================================================================
 
 # Role: the sun's angle on the panel. How far from straight-on does direct sunlight hit it (degrees)?
@@ -307,38 +308,34 @@ PEREZ_F2 = np.array([[-0.060, 0.072, -0.022], [-0.019, 0.066, -0.029], [0.055, -
                      [0.226, -0.462, 0.001], [0.288, -0.823, 0.056], [0.264, -1.127, 0.131], [0.156, -1.377, 0.251]])
 PEREZ_CLEARNESS_EDGES = [1.065, 1.23, 1.5, 1.95, 2.8, 4.5, 6.2]
 
-# Role: sky light on the panel. How much of the sky's diffuse light lands on the tilted panel (W/m^2)?
-def sky_diffuse(model, dhi, dni, dni_extra, sun_zenith, aoi, tilt, air_mass):
-  tlt = np.radians(tilt)
+# Role: sky light on the panel. How much of the sky's diffuse light lands on the tilted panel (W/m^2, Perez 1990)?
+def sky_diffuse(dhi, dni, dni_extra, sun_zenith, aoi, tilt, air_mass):
+  tlt, z = np.radians(tilt), np.radians(sun_zenith)
   cos_aoi = np.maximum(np.cos(np.radians(aoi)), 0)
 
-  # Isotropic: the sky is equally bright in every direction
-  if model == "isotropic":
-    return dhi*(1 + np.cos(tlt))/2
-
-  # Hay-Davies: part of the sky light comes from the bright region around the sun
-  if model == "haydavies":
-    anisotropy = dni/dni_extra
-    beam_ratio = cos_aoi/np.maximum(np.cos(np.radians(sun_zenith)), 0.01745)
-    return dhi*(anisotropy*beam_ratio + (1 - anisotropy)*(1 + np.cos(tlt))/2)
-
-  # Perez 1990 (default, as in PVsyst): extra brightness around the sun and along the horizon, by sky type
-  z = np.radians(sun_zenith)
+  # Sky type of this hour: clearness (overcast ~1 to very clear >6.2) picks one of the 8 coefficient rows,
+  # brightness measures how thick the clouds are
   with np.errstate(divide="ignore", invalid="ignore"):
     clearness = ((dhi + dni)/dhi + 1.041*z**3)/(1 + 1.041*z**3)
   brightness = dhi*air_mass/dni_extra
   bin_index = np.digitize(np.nan_to_num(clearness, nan=1.0), PEREZ_CLEARNESS_EDGES)
   F1c, F2c = PEREZ_F1[bin_index], PEREZ_F2[bin_index]
-  F1 = np.maximum(F1c[:, 0] + F1c[:, 1]*brightness + F1c[:, 2]*z, 0)        # weight of the region around the sun
-  F2 = F2c[:, 0] + F2c[:, 1]*brightness + F2c[:, 2]*z                       # weight of the horizon band
-  b = np.maximum(np.cos(z), np.cos(np.radians(85)))
+
+  # Share of the sky light coming from the region around the sun (F1) and from the band along the horizon (F2)
+  F1 = np.maximum(F1c[:, 0] + F1c[:, 1]*brightness + F1c[:, 2]*z, 0)
+  F2 = F2c[:, 0] + F2c[:, 1]*brightness + F2c[:, 2]*z
+
+  # Three parts on the panel: even background sky, bright region around the sun (treated like direct sun), horizon band
+  b = np.maximum(np.cos(z), np.cos(np.radians(85)))        # floor on cos(zenith) so a low sun cannot blow up the ratio
   sky = dhi*((1 - F1)*(1 + np.cos(tlt))/2 + F1*cos_aoi/b + F2*np.sin(tlt))
   return np.where((dhi > 0) & np.isfinite(air_mass), np.maximum(sky, 0), 0)
 
-# Role: reflection off the glass. What fraction of light gets through at this angle (ASHRAE form, b0 = 0.05 default)?
-def iam_ashrae(theta, b0):
+IAM_B0 = 0.05              # ASHRAE reflection coefficient: PVsyst's default for glass-covered panels
+
+# Role: reflection off the glass. What fraction of light gets through at this angle (ASHRAE form)?
+def iam_ashrae(theta):
   with np.errstate(divide="ignore", invalid="ignore"):
-    iam = 1 - b0*(1/np.cos(np.radians(theta)) - 1)
+    iam = 1 - IAM_B0*(1/np.cos(np.radians(theta)) - 1)     # 1 straight on, falling as the light grazes the glass
   return np.clip(np.where(theta < 90, iam, 0), 0, 1)
 
 # Role: angles for diffuse light. At what single angle do sky and ground light effectively arrive (Brandemuehl & Beckman)?
@@ -354,15 +351,13 @@ def light_on_cell(ghi, dni, dhi, zenith, azimuth, t_local, array):
   # Light on the tilted panel (plane of array, POA): direct sun + sky light + light reflected off the ground
   aoi = angle_of_incidence(zenith, azimuth, tilt, float(array["azimuth"]))
   poa_beam = dni*np.maximum(np.cos(np.radians(aoi)), 0)
-  poa_sky = sky_diffuse(array["sky_model"], dhi, dni, extraterrestrial_irradiance(t_local), zenith, aoi, tilt,
-                        relative_air_mass(zenith))
+  poa_sky = sky_diffuse(dhi, dni, extraterrestrial_irradiance(t_local), zenith, aoi, tilt, relative_air_mass(zenith))
   poa_ground = ghi*float(array["albedo"])*(1 - np.cos(np.radians(tilt)))/2
   poa = poa_beam + poa_sky + poa_ground
 
   # Reflection off the glass, each part at its own effective angle
-  b0 = float(array["iam_b0"])
   sky_angle, ground_angle = diffuse_effective_angles(tilt)
-  g_after_iam = poa_beam*iam_ashrae(aoi, b0) + poa_sky*iam_ashrae(sky_angle, b0) + poa_ground*iam_ashrae(ground_angle, b0)
+  g_after_iam = poa_beam*iam_ashrae(aoi) + poa_sky*iam_ashrae(sky_angle) + poa_ground*iam_ashrae(ground_angle)
 
   # Dirt on the glass
   g_eff = g_after_iam*(1 - float(array["soiling_pct"])/100)
@@ -429,11 +424,11 @@ def cell_temperature_ode(poa, t_air, wind_speed, efficiency_stc, mounting, dt_h,
 # Block 8  Study  (supporting model)
 # This section runs the whole simulation for the chosen place, time window, cell and array,
 # by passing every hour through Blocks 5 to 7 and the I-V engine, scaling one cell up to the array,
-# and totalling the energy, losses and summary figures used by the website and the PDF report.
+# and totaling the energy, losses and summary figures used by the website and the PDF report.
 # =====================================================================================================
 
 DEFAULT_ARRAY = {"cells_series": 60, "strings_parallel": 1, "tilt": 30.0, "azimuth": 180.0, "albedo": 0.2,
-                 "mounting": "free_standing", "sky_model": "perez", "iam_b0": 0.05,
+                 "mounting": "free_standing",
                  "soiling_pct": 2.0, "mismatch_pct": 1.0, "wiring_pct": 1.5, "inverter_eff_pct": 96.0}
 
 # Role: the time window. Which hours of the weather file belong to this study?
@@ -617,8 +612,8 @@ def run_study(study, weather):
   def series(x):                                                      # hourly array -> JSON list, gaps as null
     return [None if not np.isfinite(v) else round(float(v), 4) for v in x]
   results = {
-    "engine": "PVDsyst engine 1.2 (De Soto single-diode solved by Newton's method, RK4 cell temperature, NOAA sun position, "
-              "Perez/Hay-Davies/isotropic sky)",
+    "engine": "PVDsyst engine 1.3 (De Soto single-diode solved by Newton's method, RK4 cell temperature, NOAA sun position, "
+              "Perez sky, ASHRAE IAM)",
     "warnings": warnings,
     "location": {"latitude": lat, "longitude": lon, "elevation_m": weather["elevation"],
                  "utc_offset_h": weather["utc_offset"], "weather_source": weather["source"]},
