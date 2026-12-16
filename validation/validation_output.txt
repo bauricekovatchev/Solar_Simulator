@@ -12,7 +12,27 @@ runda-m6-perc                       1.8e-02      6.5200     6.5248  -0.073%     
 enewe-p156-4bb-180                  1.7e-15      4.4000     4.4000  +0.000%       -0.402           -0.450
 huasun-hs-g12-250                   3.2e-15      5.5176     5.5176  +0.000%       -0.251           -0.240
 Residual: largest of the five fit equations, as a fraction of Isc. Above ~1e-6 the datasheet cannot be matched
-exactly by a single-diode model, and the Pmax error shows by how much. Gamma (%/°C) is held out of the fit.
+exactly by a single-diode model, and the Pmax error shows by how much. Gamma (%/°C) is never used in the fit.
+
+(b) Starts that reach the exact fit, from the engine's 16 starting guesses (cells with an exact fit only):
+    sunpower-c60-j               root finder  0/16   bounded least squares 16/16
+    maxeon-gen3-363              root finder  0/16   bounded least squares 16/16
+    aoli-topcon-m10-240          root finder  4/16   bounded least squares 16/16
+    lne-m10-perc-228             root finder  5/16   bounded least squares 16/16
+    enewe-p156-4bb-180           root finder  2/16   bounded least squares 16/16
+    huasun-hs-g12-250            root finder  0/16   bounded least squares 16/16
+    total: root finder 11, bounded least squares 96
+
+(c) pvlib's De Soto fitter (pvlib.ivtools.sdm.fit_desoto) on the same datasheets:
+    sunpower-c60-j               default guess: did not converge | near our fit: converged, parameters within 2e-08 of ours
+    maxeon-gen3-363              default guess: did not converge | near our fit: converged, parameters within 4e-08 of ours
+    tongwei-tnc-m10-252          default guess: did not converge | near our fit: did not converge
+    aoli-topcon-m10-240          default guess: did not converge | near our fit: converged, parameters within 2e-06 of ours
+    lne-m10-perc-228             default guess: did not converge | near our fit: converged, parameters within 7e-08 of ours
+    runda-m6-perc                default guess: did not converge | near our fit: did not converge
+    enewe-p156-4bb-180           default guess: did not converge | near our fit: converged, parameters within 1e-08 of ours
+    huasun-hs-g12-250            default guess: did not converge | near our fit: converged, parameters within 2e-07 of ours
+    pvlib's fitter needs a starting guess near the answer; where it converges it lands on the same parameters.
 
 ====================================================================================================
 Check 2  Current and Voc (Newton's method vs exact Lambert W)
@@ -29,54 +49,51 @@ huasun-hs-g12-250                 8.1e-15         1.9e-14               4.8e-15 
 Where Voc differs, the residual shows which answer satisfies the equation: Lambert W subtracts two numbers near
 IL x Rsh, which loses precision when the fitted Rsh is very large.
 
-Newton's error after each step (sunpower-c60-j, STC, V = Vmp = 0.5820 V):
-  step 1: |I - I_exact| = 5.7e-04 A
-  step 2: |I - I_exact| = 1.4e-09 A
-  step 3: |I - I_exact| = 1.8e-15 A
-  step 4: |I - I_exact| = 2.7e-15 A
-  step 5: |I - I_exact| = 2.7e-15 A
-Each error is roughly the square of the one before (quadratic convergence) until it reaches machine precision.
+Newton's error after each step, worst of the 8 cells (STC, V = Vmp), as a fraction of the photocurrent:
+    step 1: 9e-05   step 2: 2e-10   step 3: 3e-16   step 4: 4e-16   step 5: 4e-16   step 6: 4e-16
 
 ====================================================================================================
-Check 3  Maximum power point (golden-section search vs dP/dV = 0)
+Check 3  Maximum power point (golden-section search vs the exact peak)
 ====================================================================================================
-cell                          max |dP/dV| / IL  max |dV| / Vmp  max |dP| / Pmp
-sunpower-c60-j                         1.1e-07         4.9e-09         2.1e-16
-maxeon-gen3-363                        1.5e-07         7.6e-09         5.3e-16
-tongwei-tnc-m10-252                    1.2e-07         5.8e-09         3.7e-16
-aoli-topcon-m10-240                    1.0e-07         6.1e-09         3.3e-16
-lne-m10-perc-228                       1.1e-07         5.6e-09         2.5e-16
-runda-m6-perc                          1.3e-07         8.7e-09         6.3e-16
-enewe-p156-4bb-180                     1.0e-07         5.4e-09         2.7e-16
-huasun-hs-g12-250                      1.1e-07         4.3e-09         2.3e-16
-After 60 steps the search interval is 3e-13 of Voc wide, but the voltage is only found to ~1e-8:
-near a flat peak, power at two nearby voltages differs by less than rounding error (~1e-16), so the search
-cannot tell which side is higher. The power lost to that is ~1e-16, far below anything measurable.
+cell                          max |dV| / Vmp  max |dP| / Pmp
+sunpower-c60-j                       4.9e-09         7.8e-16
+maxeon-gen3-363                      7.6e-09         6.7e-16
+tongwei-tnc-m10-252                  5.8e-09         4.4e-16
+aoli-topcon-m10-240                  6.1e-09         5.6e-16
+lne-m10-perc-228                     5.6e-09         4.4e-16
+runda-m6-perc                        8.7e-09         5.6e-16
+enewe-p156-4bb-180                   5.4e-09         4.4e-16
+huasun-hs-g12-250                    4.3e-09         3.3e-16
+The voltage is found to ~1e-8, not to the search interval's final width (~3e-13 of Voc): near the flat peak,
+power at two nearby voltages differs by less than rounding error (~1e-16), so the search cannot tell which side
+is higher. The power lost to this is ~1e-16.
 
 ====================================================================================================
 Check 4  Cell temperature (RK4 on the heat-balance ODE)
 ====================================================================================================
-Heat capacity 9500 J/m^2/K (assumed), U = 29.0 W/m^2/K  ->  thermal time constant tau = 5.5 min
+Heat capacity 9500 J/m^2/K (assumed), U = 29.0 W/m^2/K -> thermal time constant tau = 5.5 min
 
 (a) 800 W/m^2, 20 °C air, 3 h after the light settles: ODE 39.190319 °C   steady state 39.190319 °C
 
-(b) Temperature after a one-hour rise from 0 to 1000 W/m^2 (exact 41.805129 °C):
-    RK4 step  900.0 s: error 1.74e+00 °C   (2.7 tau: near RK4's stability limit of ~2.8 tau, so not used in the trend)
-    RK4 step  450.0 s: error 6.13e-05 °C
-    RK4 step  225.0 s: error 1.36e-06 °C   halving the step cut the error by x45.1
-    RK4 step  112.5 s: error 6.26e-08 °C   halving the step cut the error by x21.7
-    RK4 step   56.2 s: error 3.39e-09 °C   halving the step cut the error by x18.5
-    Below the stability limit the error falls by a factor approaching 16 per halving: fourth-order convergence.
-    The engine uses 300 s steps (0.9 tau for open-rack panels, 0.5 tau for roof-integrated ones).
+(b) Error after a one-hour rise from 0 to 1000 W/m^2 (exact 41.805129 °C):
+     step (s)  step/tau   RK4 error  error ratio
+       1800.0      5.49    9.57e+02 
+        900.0      2.75    1.74e+00 
+        450.0      1.37    6.13e-05 
+        225.0      0.69    1.36e-06         45.1
+        112.5      0.34    6.26e-08         21.7
+         56.2      0.17    3.39e-09         18.5
+         28.1      0.09    1.97e-10         17.2
+    Steps longer than ~2 tau are near or past RK4's stability limit (~2.8 tau) and the error blows up. Below it,
+    halving the step cuts the error by a factor approaching 16: fourth-order convergence. The engine uses 300 s.
 
 (c) Synthetic day, clouds every 10 min (one cell): peak temperature ODE 41.4 °C vs steady 44.0 °C;
     day energy ODE 16.564 Wh vs steady 16.415 Wh (+0.91 %)
-    Thermal lag smooths the temperature; the steady-state formula overshoots in sun and undershoots in shade.
 
 ====================================================================================================
 Check 5  Photocurrent ceiling (integration of the AM1.5G spectrum)
 ====================================================================================================
-Integrated AM1.5G irradiance: 1000.37 W/m^2
+Integrated AM1.5G irradiance: 1000.37 W/m^2 (the standard spectrum is normalised to ~1000)
 Ceiling at 1.12 eV (silicon): 43.8 mA/cm^2;   at 1.40 eV: 32.8 mA/cm^2
 
 cell                          Isc / area (mA/cm^2)  share of ceiling
@@ -89,3 +106,15 @@ runda-m6-perc                                 41.7             95.2%
 enewe-p156-4bb-180                            35.5             81.0%
 huasun-hs-g12-250                             39.8             90.9%
 Area is the library's cell area, derived from Pmax and the stated efficiency (tools/build_cells.py).
+
+====================================================================================================
+Check 6  Whole chain against pvlib (independent implementation)
+====================================================================================================
+(a) Sun position vs SPA, 4447 daylight hours: max zenith difference 0.0157 deg, max azimuth difference 0.0226 deg
+(b) Light on the panel over the year (kWh/m^2), engine vs pvlib:
+    perez        1775.959   1775.958   largest hourly difference 0.041 W/m^2
+    haydavies    1744.485   1744.488   largest hourly difference 0.027 W/m^2
+    isotropic    1707.527   1707.527   largest hourly difference 0.000 W/m^2
+(c) Max power vs pvlib.pvsystem.singlediode, 8 cells x 42 conditions: largest relative difference 8.9e-16
+
+Figure saved: validation/validation_figure.pdf and .png
